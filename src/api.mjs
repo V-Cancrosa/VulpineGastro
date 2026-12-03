@@ -1,0 +1,504 @@
+// API Karty Dnia niezależne od platformy: przyjmuje Request, zwraca Response.
+// Używane przez serwer Node (src/server.mjs) i Cloudflare Worker (src/worker.mjs).
+import { seedDemoDirectory } from './demo-directory.mjs';
+import { isUniqueViolation } from './db.mjs';
+import { buildWeeklyReport, LOCATIONS, roundMoney, validateCard } from './domain.mjs';
+
+const MAX_BODY_BYTES = 1_000_000;
+const SMTP_PENDING = 'SMTP nie skonfigurowany; wiadomość oczekuje w kolejce.';
+
+export class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function json(status, value) {
+  return new Response(JSON.stringify(value), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+}
+
+async function readJson(request) {
+  const declared = Number(request.headers.get('content-length') || 0);
+  if (declared > MAX_BODY_BYTES) throw new HttpError(413, 'Żądanie przekracza limit 1 MB.');
+  const text = await request.text();
+  if (new TextEncoder().encode(text).length > MAX_BODY_BYTES) throw new HttpError(413, 'Żądanie przekracza limit 1 MB.');
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new HttpError(400, 'Nieprawidłowy JSON.');
+  }
+}
+
+async function readJsonObject(request) {
+  const body = await readJson(request);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Treść żądania musi być obiektem JSON.');
+  return body;
+}
+
+function parseCardRow(row) {
+  return {
+    id: `${row.location_id}:${row.work_date}`,
+    locationId: row.location_id,
+    workDate: row.work_date,
+    version: Number(row.version),
+    updatedAt: row.updated_at,
+    card: JSON.parse(row.payload),
+  };
+}
+
+function validDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value || '')) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function validWeekStart(value) {
+  return validDate(value) && new Date(`${value}T00:00:00Z`).getUTCDay() === 1;
+}
+
+function weekEndDate(start) {
+  const date = new Date(`${start}T00:00:00Z`);
+  date.setUTCDate(date.getUTCDate() + 6);
+  return date.toISOString().slice(0, 10);
+}
+
+async function sha256Hex(text) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function hashCardRecords(records) {
+  return sha256Hex(JSON.stringify(records.map((record) => ({
+    locationId: record.locationId,
+    workDate: record.workDate,
+    version: record.version,
+    card: record.card,
+  }))));
+}
+
+function employeeKey(employee) {
+  return employee.employeeId?.trim()
+    || `${employee.role}:${employee.name.trim().toLocaleLowerCase('pl-PL')}`;
+}
+
+const CARD_COLUMNS = 'location_id, work_date, version, updated_at, payload';
+const SCHEDULE_SELECT = `
+  SELECT s.id, s.employee_id AS employeeId, e.name AS employeeName,
+         e.role, e.phone, s.location_id AS locationId,
+         s.work_date AS workDate, s.scheduled_start AS scheduledStart,
+         s.vehicle_id AS vehicleId, v.registration, s.assigned_by AS assignedBy,
+         s.revision, s.created_at AS createdAt, s.updated_at AS updatedAt
+  FROM schedules s
+  JOIN employees e ON e.id = s.employee_id
+  LEFT JOIN vehicles v ON v.id = s.vehicle_id`;
+
+/**
+ * @param {object} options
+ * @param {object} options.db adapter z src/db.mjs (schemat już utworzony)
+ * @param {object|null} options.mailSender obiekt z metodą sendMail({to, subject, text}) albo null
+ * @param {string} options.managerEmail odbiorca powiadomień
+ * @param {boolean} options.liveEvents czy serwer obsługuje /api/events (SSE)
+ * @param {(event: string, data: object) => void} [options.broadcast]
+ */
+export function createApi({ db, mailSender = null, managerEmail, liveEvents = false, broadcast = () => {} }) {
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(managerEmail || '')) throw new Error('MANAGER_EMAIL musi być prawidłowym adresem e-mail.');
+  let seeded = null;
+  const ensureSeeded = () => {
+    seeded ??= seedDemoDirectory(db).catch((error) => {
+      seeded = null;
+      throw error;
+    });
+    return seeded;
+  };
+
+  async function getNotification(id) {
+    return db.get(`
+      SELECT id, schedule_id AS scheduleId, recipient, subject, body, status,
+             attempts, last_error AS lastError, created_at AS createdAt, sent_at AS sentAt
+      FROM notification_outbox WHERE id = ?`, id);
+  }
+
+  async function deliverNotification(id) {
+    const notification = await getNotification(id);
+    if (!notification || notification.status === 'sent') return notification;
+    if (!mailSender) {
+      await db.run("UPDATE notification_outbox SET status = 'pending', last_error = ? WHERE id = ?", SMTP_PENDING, id);
+      return getNotification(id);
+    }
+    await db.run("UPDATE notification_outbox SET status = 'sending', attempts = attempts + 1, last_error = '' WHERE id = ?", id);
+    try {
+      await mailSender.sendMail({ to: notification.recipient, subject: notification.subject, text: notification.body });
+      await db.run("UPDATE notification_outbox SET status = 'sent', sent_at = ?, last_error = '' WHERE id = ?", new Date().toISOString(), id);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Nieznany błąd wysyłki e-mail.';
+      await db.run("UPDATE notification_outbox SET status = 'failed', last_error = ? WHERE id = ?", message.slice(0, 1000), id);
+      console.error(`Nie udało się wysłać powiadomienia ${id}: ${message}`);
+    }
+    return getNotification(id);
+  }
+
+  async function deliverPending() {
+    await db.run("UPDATE notification_outbox SET status = 'pending' WHERE status = 'sending'");
+    if (!mailSender) return;
+    const pending = await db.all("SELECT id FROM notification_outbox WHERE status = 'pending' ORDER BY created_at");
+    for (const notification of pending) await deliverNotification(notification.id);
+  }
+
+  async function weekCards(weekStart) {
+    const rows = await db.all(`
+      SELECT ${CARD_COLUMNS} FROM cards WHERE work_date >= ? AND work_date <= ?
+      ORDER BY work_date, location_id`, weekStart, weekEndDate(weekStart));
+    return rows.map(parseCardRow);
+  }
+
+  async function latestApproval(weekStart) {
+    return db.get(`
+      SELECT id, approved_at, manager_name, source_hash, snapshot
+      FROM payroll_approvals WHERE week_start = ? ORDER BY id DESC LIMIT 1`, weekStart);
+  }
+
+  async function route(request, url) {
+    const { pathname } = url;
+    const method = request.method;
+
+    if (method === 'GET' && pathname === '/api/health') {
+      return json(200, { ok: true, serverTime: new Date().toISOString() });
+    }
+
+    if (method === 'GET' && pathname === '/api/config') {
+      return json(200, {
+        locations: LOCATIONS,
+        vehicles: await db.all('SELECT id, registration, fuel FROM vehicles ORDER BY id'),
+        employees: await db.all('SELECT id, name, role, phone FROM employees ORDER BY role, name'),
+        managerEmail,
+        emailConfigured: Boolean(mailSender),
+        liveEvents,
+        directoryType: 'demo',
+        serverTime: new Date().toISOString(),
+      });
+    }
+
+    const employeePath = pathname.match(/^\/api\/employees\/([^/]+)$/);
+    if (employeePath && method === 'PUT') {
+      const employeeId = decodeURIComponent(employeePath[1]);
+      const body = await readJsonObject(request);
+      if (body.phone !== undefined && typeof body.phone !== 'string') throw new HttpError(400, 'Numer telefonu musi być tekstem.');
+      const phone = body.phone?.trim() || '';
+      if (phone && !/^\+?[0-9 ()-]{6,24}$/.test(phone)) {
+        throw new HttpError(400, 'Wpisz prawidłowy numer telefonu albo pozostaw pole puste.');
+      }
+      const result = await db.run('UPDATE employees SET phone = ? WHERE id = ?', phone, employeeId);
+      if (!result.changes) throw new HttpError(404, 'Nie znaleziono pracownika.');
+      const employee = await db.get('SELECT id, name, role, phone FROM employees WHERE id = ?', employeeId);
+      broadcast('directory-updated', { employeeId });
+      return json(200, { employee });
+    }
+
+    if (pathname === '/api/schedules' && method === 'GET') {
+      const fromDate = url.searchParams.get('from') || '';
+      const toDate = url.searchParams.get('to') || fromDate;
+      const locationId = url.searchParams.get('locationId');
+      if (!validDate(fromDate) || !validDate(toDate) || toDate < fromDate) {
+        throw new HttpError(400, 'Podaj prawidłowy zakres dat grafiku.');
+      }
+      if (locationId && !LOCATIONS.some((location) => location.id === locationId)) {
+        throw new HttpError(400, 'Nieznany punkt gastronomiczny.');
+      }
+      const rows = await db.all(`${SCHEDULE_SELECT}
+        WHERE s.work_date >= ? AND s.work_date <= ? AND (? IS NULL OR s.location_id = ?)
+        ORDER BY s.work_date, s.location_id, s.scheduled_start, e.role, e.name`,
+      fromDate, toDate, locationId, locationId);
+      return json(200, rows.map((row) => ({
+        ...row,
+        locationName: LOCATIONS.find((location) => location.id === row.locationId)?.name ?? row.locationId,
+      })));
+    }
+
+    if (pathname === '/api/schedules' && method === 'POST') {
+      const body = await readJsonObject(request);
+      const employeeId = typeof body.employeeId === 'string' ? body.employeeId : '';
+      const locationId = typeof body.locationId === 'string' ? body.locationId : '';
+      const workDate = typeof body.workDate === 'string' ? body.workDate : '';
+      const scheduledStart = typeof body.scheduledStart === 'string' ? body.scheduledStart : '';
+      const vehicleId = typeof body.vehicleId === 'string' && body.vehicleId ? body.vehicleId : null;
+      const managerName = typeof body.managerName === 'string' ? body.managerName.trim() : '';
+      if (!employeeId) throw new HttpError(400, 'Wybierz pracownika.');
+      const location = LOCATIONS.find((item) => item.id === locationId);
+      if (!location) throw new HttpError(400, 'Wybierz prawidłowy punkt.');
+      if (!validDate(workDate)) throw new HttpError(400, 'Wybierz prawidłową datę pracy.');
+      if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(scheduledStart)) throw new HttpError(400, 'Godzina planowana musi mieć format 24-godzinny GG:MM.');
+      if (!managerName || managerName.length > 120) throw new HttpError(400, 'Podaj imię i nazwisko osoby układającej grafik.');
+      const employee = await db.get('SELECT id, name, role, phone FROM employees WHERE id = ?', employeeId);
+      if (!employee) throw new HttpError(404, 'Nie znaleziono pracownika.');
+      if (vehicleId && employee.role !== 'kierowca') throw new HttpError(400, 'Samochód można przypisać tylko kierowcy.');
+      const vehicle = vehicleId ? await db.get('SELECT id, registration FROM vehicles WHERE id = ?', vehicleId) : null;
+      if (vehicleId && !vehicle) throw new HttpError(400, 'Nie znaleziono samochodu.');
+
+      const existing = await db.get(`
+        SELECT id, location_id AS locationId, scheduled_start AS scheduledStart,
+               vehicle_id AS vehicleId, assigned_by AS assignedBy, revision
+        FROM schedules WHERE employee_id = ? AND work_date = ?`, employeeId, workDate);
+      if (existing?.locationId === locationId && existing.scheduledStart === scheduledStart
+          && existing.vehicleId === vehicleId) {
+        return json(200, { schedule: existing, notification: null, unchanged: true });
+      }
+      if (vehicleId) {
+        const taken = await db.get(`
+          SELECT employee_id FROM schedules WHERE work_date = ? AND vehicle_id = ? AND employee_id != ?`,
+        workDate, vehicleId, employeeId);
+        if (taken) throw new HttpError(409, 'To auto jest już przypisane innej osobie tego dnia.');
+      }
+
+      const now = new Date().toISOString();
+      const scheduleId = existing?.id || crypto.randomUUID();
+      const notificationId = crypto.randomUUID();
+      const subject = `${existing ? 'Aktualizacja' : 'Nowy grafik'}: ${employee.name} · ${workDate}`;
+      const bodyText = [
+        existing ? 'Zaktualizowano zaplanowaną zmianę.' : 'Dodano nową zmianę do grafiku.',
+        `Pracownik: ${employee.name} (${employee.role})`,
+        `Telefon: ${employee.phone || 'nieuzupełniony'}`,
+        `Punkt: ${location.name}`,
+        `Data: ${workDate}`,
+        `Planowane wejście: ${scheduledStart}`,
+        `Samochód: ${vehicle ? `${vehicle.id.replace('-', ' ').toUpperCase()} · ${vehicle.registration}` : 'bez przypisanego auta'}`,
+        `Ustawił(a): ${managerName}`,
+      ].join('\n');
+      try {
+        await db.batch([
+          [`INSERT INTO schedules
+              (id, employee_id, location_id, work_date, scheduled_start, vehicle_id,
+               assigned_by, revision, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?)
+            ON CONFLICT(employee_id, work_date) DO UPDATE SET
+              location_id = excluded.location_id,
+              scheduled_start = excluded.scheduled_start,
+              vehicle_id = excluded.vehicle_id,
+              assigned_by = excluded.assigned_by,
+              revision = schedules.revision + 1,
+              updated_at = excluded.updated_at`,
+          [scheduleId, employeeId, locationId, workDate, scheduledStart, vehicleId, managerName, now, now]],
+          [`INSERT INTO notification_outbox
+              (id, schedule_id, recipient, subject, body, status, last_error, created_at)
+            VALUES (?, ?, ?, ?, ?, 'pending', ?, ?)`,
+          [notificationId, scheduleId, managerEmail, subject, bodyText, mailSender ? '' : SMTP_PENDING, now]],
+        ]);
+      } catch (error) {
+        if (isUniqueViolation(error)) throw new HttpError(409, 'To auto jest już przypisane innej osobie tego dnia.');
+        throw error;
+      }
+      const notification = await deliverNotification(notificationId);
+      const schedule = await db.get(`${SCHEDULE_SELECT} WHERE s.id = ?`, scheduleId);
+      broadcast('schedule-updated', { id: schedule.id, employeeId, locationId, workDate });
+      return json(existing ? 200 : 201, { schedule, notification });
+    }
+
+    if (pathname === '/api/notifications' && method === 'GET') {
+      return json(200, await db.all(`
+        SELECT id, schedule_id AS scheduleId, recipient, subject, status,
+               attempts, last_error AS lastError, created_at AS createdAt, sent_at AS sentAt
+        FROM notification_outbox ORDER BY created_at DESC LIMIT 100`));
+    }
+
+    const retryPath = pathname.match(/^\/api\/notifications\/([^/]+)\/retry$/);
+    if (retryPath && method === 'POST') {
+      if (!mailSender) throw new HttpError(503, 'Wysyłka e-mail nie jest skonfigurowana na serwerze.');
+      const notification = await deliverNotification(decodeURIComponent(retryPath[1]));
+      if (!notification) throw new HttpError(404, 'Nie znaleziono powiadomienia.');
+      if (notification.status === 'failed') throw new HttpError(502, notification.lastError);
+      return json(200, { notification });
+    }
+
+    if (pathname === '/api/payroll-approvals' && method === 'GET') {
+      const weekStart = url.searchParams.get('from') || '';
+      if (!validWeekStart(weekStart)) throw new HttpError(400, 'Początek tygodnia musi być poniedziałkiem.');
+      const latest = await latestApproval(weekStart);
+      let approval = null;
+      if (latest) {
+        const currentHash = await hashCardRecords(await weekCards(weekStart));
+        approval = {
+          id: Number(latest.id),
+          weekStart,
+          weekEnd: weekEndDate(weekStart),
+          managerName: latest.manager_name,
+          approvedAt: latest.approved_at,
+          isCurrent: currentHash === latest.source_hash,
+          snapshot: JSON.parse(latest.snapshot),
+        };
+      }
+      return json(200, { approval });
+    }
+
+    if (pathname === '/api/payroll-approvals' && method === 'POST') {
+      const body = await readJsonObject(request);
+      const weekStart = body.weekStart;
+      const managerName = typeof body.managerName === 'string' ? body.managerName.trim() : '';
+      if (!validWeekStart(weekStart)) throw new HttpError(400, 'Początek tygodnia musi być poniedziałkiem.');
+      if (!managerName || managerName.length > 120) throw new HttpError(400, 'Podaj imię i nazwisko menadżera zatwierdzającego.');
+      const records = await weekCards(weekStart);
+      if (!records.length) throw new HttpError(409, 'Brak kart w wybranym tygodniu.');
+      for (const record of records) {
+        if (record.card.status !== 'closed') throw new HttpError(409, `Karta ${record.locationId} z ${record.workDate} nie jest zamknięta.`);
+        if (record.card.workers.some((worker) => !worker.checkOut)) {
+          throw new HttpError(409, `Na karcie ${record.locationId} z ${record.workDate} są pracownicy bez godziny wyjścia.`);
+        }
+      }
+      const sourceHash = await hashCardRecords(records);
+      const previous = await latestApproval(weekStart);
+      if (previous?.source_hash === sourceHash) throw new HttpError(409, 'Ta wersja tygodniówki jest już zatwierdzona.');
+      const report = buildWeeklyReport(records.map((record) => record.card));
+      const snapshot = {
+        cardCount: records.length,
+        employeeCount: report.length,
+        totalHours: roundMoney(report.reduce((sum, worker) => sum + worker.hours, 0)),
+        totalAmount: roundMoney(report.reduce((sum, worker) => sum + worker.amount, 0)),
+        employees: report,
+      };
+      const approvedAt = new Date().toISOString();
+      const weekEnd = weekEndDate(weekStart);
+      const inserted = await db.run(`
+        INSERT INTO payroll_approvals (week_start, week_end, approved_at, manager_name, source_hash, snapshot)
+        VALUES (?, ?, ?, ?, ?, ?)`, weekStart, weekEnd, approvedAt, managerName, sourceHash, JSON.stringify(snapshot));
+      return json(201, {
+        approval: { id: inserted.lastRowId, weekStart, weekEnd, managerName, approvedAt, isCurrent: true, snapshot },
+      });
+    }
+
+    if (pathname === '/api/payouts' && method === 'GET') {
+      const weekStart = url.searchParams.get('from') || '';
+      if (!validWeekStart(weekStart)) throw new HttpError(400, 'Początek tygodnia musi być poniedziałkiem.');
+      return json(200, await db.all(`
+        SELECT id, week_start, employee_key, employee_name, role, amount,
+               payment_method, paid_at, manager_name, approval_id
+        FROM payouts WHERE week_start = ? ORDER BY employee_name`, weekStart));
+    }
+
+    if (pathname === '/api/payouts' && method === 'POST') {
+      const body = await readJsonObject(request);
+      const weekStart = body.weekStart;
+      const managerName = typeof body.managerName === 'string' ? body.managerName.trim() : '';
+      const key = typeof body.employeeKey === 'string' ? body.employeeKey : '';
+      const paymentMethod = body.paymentMethod;
+      if (!validWeekStart(weekStart)) throw new HttpError(400, 'Początek tygodnia musi być poniedziałkiem.');
+      if (!managerName || managerName.length > 120) throw new HttpError(400, 'Podaj imię i nazwisko menadżera realizującego wypłatę.');
+      if (!key || key.length > 200) throw new HttpError(400, 'Nieprawidłowy identyfikator pracownika.');
+      if (!['gotowka', 'przelew'].includes(paymentMethod)) throw new HttpError(400, 'Nieprawidłowa forma wypłaty.');
+
+      const approval = await latestApproval(weekStart);
+      if (!approval || approval.source_hash !== await hashCardRecords(await weekCards(weekStart))) {
+        throw new HttpError(409, 'Najpierw zatwierdź aktualną wersję tygodniówki.');
+      }
+      const employee = JSON.parse(approval.snapshot).employees.find((item) => employeeKey(item) === key);
+      if (!employee) throw new HttpError(404, 'Pracownik nie występuje w zatwierdzonej tygodniówce.');
+      const paidAt = new Date().toISOString();
+      let inserted;
+      try {
+        inserted = await db.run(`
+          INSERT INTO payouts
+            (week_start, employee_key, employee_name, role, amount, payment_method, paid_at, manager_name, approval_id)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        weekStart, key, employee.name, employee.role, employee.amount, paymentMethod, paidAt, managerName, approval.id);
+      } catch (error) {
+        if (isUniqueViolation(error)) throw new HttpError(409, 'Wypłata dla tego pracownika jest już zarejestrowana.');
+        throw error;
+      }
+      return json(201, {
+        payout: {
+          id: inserted.lastRowId,
+          weekStart,
+          employeeKey: key,
+          employeeName: employee.name,
+          role: employee.role,
+          amount: employee.amount,
+          paymentMethod,
+          paidAt,
+          managerName,
+          approvalId: Number(approval.id),
+        },
+      });
+    }
+
+    if (method === 'GET' && pathname === '/api/cards') {
+      const fromDate = url.searchParams.get('from');
+      const toDate = url.searchParams.get('to');
+      const rows = fromDate && toDate
+        ? await db.all(`SELECT ${CARD_COLUMNS} FROM cards WHERE work_date >= ? AND work_date <= ? ORDER BY work_date, location_id`, fromDate, toDate)
+        : await db.all(`SELECT ${CARD_COLUMNS} FROM cards ORDER BY work_date DESC, location_id`);
+      return json(200, rows.map(parseCardRow));
+    }
+
+    const cardPath = pathname.match(/^\/api\/cards\/([^/]+)\/(\d{4}-\d{2}-\d{2})$/);
+    if (cardPath && method === 'GET') {
+      const row = await db.get(`SELECT ${CARD_COLUMNS} FROM cards WHERE location_id = ? AND work_date = ?`,
+        decodeURIComponent(cardPath[1]), cardPath[2]);
+      if (!row) return json(404, { error: 'Nie znaleziono Karty Dnia.' });
+      return json(200, parseCardRow(row));
+    }
+
+    if (cardPath && method === 'PUT') {
+      const locationId = decodeURIComponent(cardPath[1]);
+      const workDate = cardPath[2];
+      const body = await readJsonObject(request);
+      if (!Number.isInteger(body.expectedVersion) || body.expectedVersion < 0) {
+        throw new HttpError(400, 'Brak prawidłowej wersji bazowej karty.');
+      }
+      const validationError = validateCard(body.card, locationId, workDate);
+      if (validationError) throw new HttpError(400, validationError);
+
+      // Zapis warunkowy: tylko gdy wersja na serwerze == expectedVersion (optimistic locking).
+      // Zdarzenie dopisuje się w tej samej transakcji i tylko, jeśli karta faktycznie się zmieniła.
+      const version = body.expectedVersion + 1;
+      const updatedAt = new Date().toISOString();
+      const payload = JSON.stringify(body.card);
+      const write = body.expectedVersion === 0
+        ? [`INSERT INTO cards (location_id, work_date, version, updated_at, payload)
+            VALUES (?, ?, 1, ?, ?) ON CONFLICT(location_id, work_date) DO NOTHING`,
+        [locationId, workDate, updatedAt, payload]]
+        : [`UPDATE cards SET version = ?, updated_at = ?, payload = ?
+            WHERE location_id = ? AND work_date = ? AND version = ?`,
+        [version, updatedAt, payload, locationId, workDate, body.expectedVersion]];
+      const [result] = await db.batch([
+        write,
+        [`INSERT INTO card_events (location_id, work_date, version, occurred_at, payload)
+          SELECT location_id, work_date, version, updated_at, payload FROM cards
+          WHERE location_id = ? AND work_date = ? AND version = ? AND updated_at = ?`,
+        [locationId, workDate, version, updatedAt]],
+      ]);
+      if (!result.changes) {
+        const latest = await db.get(`SELECT ${CARD_COLUMNS} FROM cards WHERE location_id = ? AND work_date = ?`, locationId, workDate);
+        return json(409, {
+          error: 'Karta została zmieniona na innym urządzeniu. Wymagana jest ręczna weryfikacja.',
+          current: latest ? parseCardRow(latest) : null,
+        });
+      }
+      const saved = { id: `${locationId}:${workDate}`, locationId, workDate, version, updatedAt, card: body.card };
+      broadcast('card-updated', { id: saved.id, locationId, workDate, version, updatedAt });
+      return json(200, saved);
+    }
+
+    throw new HttpError(404, 'Nieznany endpoint API.');
+  }
+
+  return {
+    deliverPending,
+    ensureSeeded,
+    /** Obsługuje żądanie /api/*. */
+    async handle(request) {
+      try {
+        await ensureSeeded();
+        return await route(request, new URL(request.url));
+      } catch (error) {
+        const status = error instanceof HttpError ? error.status : 500;
+        if (status === 500) console.error(error);
+        return json(status, { error: status === 500 ? 'Wystąpił błąd serwera.' : error.message });
+      }
+    },
+  };
+}

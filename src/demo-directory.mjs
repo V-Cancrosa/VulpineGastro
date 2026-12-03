@@ -1,4 +1,9 @@
-import { randomInt, randomUUID } from 'node:crypto';
+// Losowanie przez Web Crypto — działa w Node i w Cloudflare Workers.
+function randomInt(max) {
+  const values = new Uint32Array(1);
+  crypto.getRandomValues(values);
+  return values[0] % max;
+}
 
 const GIVEN_NAMES = [
   'Aleksander', 'Alicja', 'Antoni', 'Barbara', 'Bartosz', 'Dawid', 'Ewa',
@@ -50,7 +55,7 @@ export function createDemoDirectory() {
     } while (names.has(name));
     names.add(name);
     return {
-      id: randomUUID(),
+      id: crypto.randomUUID(),
       name,
       role,
       phone: '',
@@ -59,39 +64,23 @@ export function createDemoDirectory() {
   return { vehicles, employees };
 }
 
-export function seedDemoDirectory(db) {
-  db.exec(`
-    CREATE TABLE IF NOT EXISTS vehicles (
-      id TEXT PRIMARY KEY,
-      registration TEXT NOT NULL UNIQUE,
-      fuel TEXT NOT NULL
-    );
-    CREATE TABLE IF NOT EXISTS employees (
-      id TEXT PRIMARY KEY,
-      name TEXT NOT NULL UNIQUE,
-      role TEXT NOT NULL CHECK (role IN ('kucharz', 'pomoc', 'kierowca')),
-      phone TEXT NOT NULL DEFAULT ''
-    );
-  `);
-  const employeeColumns = db.prepare('PRAGMA table_info(employees)').all();
-  if (!employeeColumns.some((column) => column.name === 'phone')) {
-    db.exec("ALTER TABLE employees ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
-  }
-
+// Wypełnia pusty katalog przykładowymi danymi (tylko gdy tabele są puste).
+export async function seedDemoDirectory(db) {
   const generated = createDemoDirectory();
-  const vehicleCount = db.prepare('SELECT COUNT(*) AS count FROM vehicles').get().count;
-  if (vehicleCount === 0) {
-    const insertVehicle = db.prepare('INSERT INTO vehicles (id, registration, fuel) VALUES (?, ?, ?)');
+  const statements = [];
+  const vehicleCount = (await db.get('SELECT COUNT(*) AS count FROM vehicles')).count;
+  if (Number(vehicleCount) === 0) {
     for (const vehicle of generated.vehicles) {
-      insertVehicle.run(vehicle.id, vehicle.registration, vehicle.fuel);
+      statements.push(['INSERT OR IGNORE INTO vehicles (id, registration, fuel) VALUES (?, ?, ?)',
+        [vehicle.id, vehicle.registration, vehicle.fuel]]);
     }
   }
-
-  const employeeCount = db.prepare('SELECT COUNT(*) AS count FROM employees').get().count;
-  if (employeeCount === 0) {
-    const insertEmployee = db.prepare('INSERT INTO employees (id, name, role, phone) VALUES (?, ?, ?, ?)');
+  const employeeCount = (await db.get('SELECT COUNT(*) AS count FROM employees')).count;
+  if (Number(employeeCount) === 0) {
     for (const employee of generated.employees) {
-      insertEmployee.run(employee.id, employee.name, employee.role, employee.phone);
+      statements.push(['INSERT OR IGNORE INTO employees (id, name, role, phone) VALUES (?, ?, ?, ?)',
+        [employee.id, employee.name, employee.role, employee.phone]]);
     }
   }
+  if (statements.length) await db.batch(statements);
 }

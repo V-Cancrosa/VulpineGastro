@@ -36,6 +36,7 @@ let managerPayouts = [];
 let selectedManagerCardId = '';
 let syncInFlight = new Set();
 let refreshTimer = null;
+let pollTimer = null;
 let currentSchedules = [];
 
 function openDatabase() {
@@ -1716,7 +1717,17 @@ function setUpEvents() {
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('./sw.js').catch((error) => console.error('Nie udało się zarejestrować trybu offline:', error));
   }
-  try {
+  // Serwer Node ma podgląd na żywo (SSE); na Cloudflare dane odświeżają się cyklicznie.
+  const liveEvents = serverConfig.liveEvents !== false;
+  if (!liveEvents) {
+    pollTimer = window.setInterval(() => {
+      if (!navigator.onLine || document.hidden) return;
+      if (activeView === 'manager') void refreshManager();
+      else void loadPointSchedules();
+    }, 20_000);
+    window.addEventListener('beforeunload', () => window.clearInterval(pollTimer));
+  }
+  if (liveEvents) try {
     const events = new EventSource('/api/events');
     events.addEventListener('card-updated', () => {
       if (activeView === 'manager') void refreshManager();
