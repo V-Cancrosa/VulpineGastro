@@ -1,42 +1,79 @@
-# Vulpine Pizza
+# VulpineGastro — Karta Dnia
 
-Prototypowa aplikacja offline-first do prowadzenia Kart Dnia w czterech punktach i podglądu danych w biurze. Interfejs jest instalowalną aplikacją webową (PWA) dla Windows; dane punktu zapisują się w lokalnym IndexedDB, a serwer utrwala zsynchronizowane wersje w SQLite.
+Aplikacja PWA dla gastronomii z kilkoma punktami. Każdy punkt codziennie wypełnia **Kartę Dnia** (dotąd arkusz „Lista Dnia” w Google Sheets), a biuro widzi zsynchronizowane karty na żywo, tygodniówkę i wypłaty.
+
+Aplikacja działa offline: karta zapisuje się lokalnie w przeglądarce (IndexedDB) i wysyła na serwer, gdy jest połączenie. Serwer przechowuje wersje kart w SQLite.
+
+> Status: prototyp. Brak logowania i ról — nie wystawiaj serwera do internetu bez warstwy dostępu (planowane: Cloudflare Access). Szczegóły w sekcji [Ograniczenia](#ograniczenia).
 
 ## Uruchomienie
 
-Wymagany jest Node.js 22.13 lub nowszy (wbudowany moduł `node:sqlite`).
+Wymagany Node.js **22.13+** (wbudowany moduł `node:sqlite`).
 
 ```powershell
+npm.cmd install
 npm.cmd test
 npm.cmd start
 ```
 
-Nie otwieraj pliku `public\index.html` bezpośrednio z Eksploratora — serwer dostarcza API i zasoby aplikacji. Wejdź na `http://localhost:4173` po uruchomieniu `npm.cmd start`.
+Otwórz `http://localhost:4173`. Nie otwieraj `public\index.html` bezpośrednio z Eksploratora — aplikacja potrzebuje serwera (API i service worker).
 
-Serwer nasłuchuje domyślnie na porcie `4173`; baza powstaje w `data\vulpine.sqlite`. Zmienna `PORT` pozwala wybrać inny port, `HOST` adres nasłuchiwania, a `VULPINE_DB_PATH` ścieżkę bazy.
+| Zmienna | Domyślnie | Znaczenie |
+|---|---|---|
+| `PORT` | `4173` | port serwera |
+| `HOST` | `0.0.0.0` | adres nasłuchiwania |
+| `VULPINE_DB_PATH` | `data\vulpine.sqlite` | ścieżka bazy |
+| `TLS_KEY_FILE`, `TLS_CERT_FILE` | — | HTTPS bezpośrednio w Node (oba naraz) |
+| `MANAGER_EMAIL` | `vulpescancrosa@gmail.com` | odbiorca powiadomień o grafiku |
+| `SMTP_*` | — | wysyłka e-mail, patrz niżej |
 
-Przy pierwszym uruchomieniu bazy system tworzy wspólny katalog przykładowy: 2 kucharzy, 2 osoby pomocy, 10 kierowców i 8 aut LPG z unikalnymi, fikcyjnymi numerami `DEMO-…`. Katalog pozostaje ten sam po ponownym uruchomieniu serwera; wszystkie stanowiska pobierają go z API i zapisują lokalną kopię do pracy offline.
+Instalacja PWA na stanowiskach wymaga HTTPS (wyjątek: `localhost`) — przez `TLS_*` albo reverse proxy / Cloudflare z zaufanym certyfikatem.
 
-Na komputerze serwera otwórz `http://localhost:4173`. Na pozostałych stanowiskach użyj adresu serwera w sieci lokalnej. Instalacja PWA i service worker wymagają HTTPS (wyjątkiem jest `localhost`). Można skonfigurować HTTPS bezpośrednio przez `TLS_KEY_FILE` i `TLS_CERT_FILE` albo użyć firmowego reverse proxy. Zadbaj o certyfikat zaufany przez stanowiska.
+Przy pierwszym uruchomieniu baza dostaje **katalog demonstracyjny**: 2 kucharzy, 2 osoby pomocy, 10 kierowców i 8 aut LPG z fikcyjnymi numerami `DEMO-…`. Stanowiska pobierają katalog z API i trzymają kopię do pracy offline.
 
-## Działanie
+## Karta Dnia
 
-- Każdy punkt prowadzi osobną Kartę Dnia z datą początku zmiany; zmiana może przejść przez północ.
-- Kwoty wpisuje się z przecinkiem dziesiętnym (np. `1 234,50`); aplikacja wyświetla tysiące grupowane spacją i wartości dziesiętne zgodnie z formatem polskim. Przy tankowaniu LPG i benzyny można wprowadzić osobną kwotę i liczbę litrów dla każdego rodzaju paliwa.
-- Karta Dnia sama określa datę zmiany. Ekipę dodaje się w wierszu roli, wyszukując osobę z katalogu firmy; wpisuje się tylko godzinę wejścia w formacie 24-godzinnym `GG:MM`. Koniec pracy wpisuje się jako data i `GG:MM` (np. `2026-11-19 02:00`) przy pracowniku lub uzupełnia później.
-- Menadżer może zaplanować pracownika na punkt i datę, ustawić planowaną godzinę wejścia oraz przypisać auto kierowcy. Po wyborze pracownika z grafiku Karta Dnia pokazuje plan i ewentualne spóźnienie; wpis rzeczywistego wejścia nadal można skorygować.
-- Grafiki i przydziały aut wysyłają powiadomienie e-mail na `vulpescancrosa@gmail.com`. Serwer potrzebuje konfiguracji SMTP; bez niej wiadomości pozostają w widocznej kolejce i nie są wysyłane. Numery telefonów można uzupełnić w katalogu pracowników, ale integracja SMS nie jest jeszcze skonfigurowana ani używana.
-- Zmiana liczby kursów kierowcy jest dostępna po wpisaniu końca jego pracy.
-- Zmiany zapisują się lokalnie i trafiają do kolejki synchronizacji. Aplikacja ponawia wysyłkę po odzyskaniu połączenia, a karty zsynchronizowane są widoczne w biurze na żywo.
-- Zamknięcie dnia zapisuje kartę i uruchamia synchronizację. Dla automatycznej wysyłki do godz. 6:00 aplikacja na stanowisku musi pozostać uruchomiona oraz mieć połączenie z serwerem; po wyłączeniu komputera lub braku sieci zapis zostanie wysłany po ponownym uruchomieniu/odzyskaniu połączenia.
-- Konkurencyjna edycja tej samej karty zwraca konflikt zamiast nadpisywać dane. Użytkownik może pobrać wersję serwera albo — po potwierdzeniu — wysłać lokalną wersję.
-- Raport tygodniowy obejmuje poniedziałek–niedzielę. Drukowanie otwiera standardowy dialog drukowania przeglądarki; eksport CSV można otworzyć w Excelu.
-- Menadżer może zapisać niezmienny snapshot zatwierdzonej tygodniówki. Wymaga to zamknięcia zsynchronizowanych kart i godzin wyjścia wszystkich osób; późniejsze zmiany są oznaczane jako niezgodne z zatwierdzonym snapshotem. Po zatwierdzeniu można rejestrować faktycznie zrealizowane wypłaty gotówką lub poza systemem przelewem. Kwota wynika ze snapshotu, a system nie wysyła pieniędzy.
-- Reguły wyliczeń: kucharz 17 zł/h +1 zł/h za każde pełne 500 zł utargu ponad 4000 zł; pomoc 15 zł/h +1 zł/h za każde pełne 1000 zł ponad 4000 zł; kierowca 13 zł/h +1 zł/h w danym dniu przy średniej co najmniej 3 kursów na godzinę pracy. Wypłata nie jest wykonywana automatycznie.
+Sekcje odpowiadają arkuszowi „Lista Dnia”:
 
-### Powiadomienia e-mail
+| Nr | Sekcja | Co zawiera |
+|---|---|---|
+| 01 | Kasetka | stan z poprzedniego dnia, przeliczona gotówka, weryfikujący kucharz, wypłaty z kasetki, kwota zabrana, **stan wirtualny** i różnica |
+| 02 | Zespół i zmiana | ekipa z katalogu, wejście `GG:MM`, wyjście `RRRR-MM-DD GG:MM` (zmiana może przejść przez północ), auto i kontrola auta, kursy, plan z grafiku i spóźnienie |
+| 03 | Tankowanie | LPG / benzyna / oba, kwoty, litry, faktura |
+| 04 | Zakupy | dostawca, źródło środków, kupujący, dokument |
+| 05 | Wyrabianie ciasta | wsady M / Ś / D |
+| 06 | Sprzedaż | kanał (Na miejscu / wynos, E-Restaurant, Pyszne, Glovo, Bolt, Wolt, Uber, Strona WWW) × płatność (Gotówka, Karta, Zapłacone), kwota, ilość zamówień + zestawienie jak w arkuszu |
+| 07 | Gotówka od szefów | wpłaty do punktu |
+| 08 | Ser i ciasto — stany | ser start/koniec; ciasto: stan start, pizza prac., stan koniec, **Zeszło** = start + wsady − koniec |
+| 09 | Bilans kierowców i zaliczki | kolumna na kierowcę: Wydawka, Gotówka, Jedzenie pr., Biedronka, Serwis auta, Parking, Zaliczka, Przebieg P./K.; **Do oddania** = (Wydawka + Gotówka + Jedzenie pr.) − (Biedronka + Serwis auta + Tankowanie + Parking + Zaliczka); zaliczki kuchni |
+| 10 | Spis stanów i zamówienia | Makro, Gastromax, Ali-Baba, Opakowania (109 pozycji); **Zamówić** = Stan MAX − aktualny stan; przypomnienie w poniedziałki i piątki |
 
-Ustaw zmienne środowiskowe serwera przed `npm.cmd start`. Nie zapisuj haseł SMTP w repozytorium:
+Kwoty wpisuje się z przecinkiem (`1 234,50`). Zamknięcie dnia wymaga przeliczonej kasetki zweryfikowanej przez kucharza z karty i godzin wyjścia wszystkich osób; zamknięta karta jest tylko do odczytu.
+
+**Stan wirtualny kasetki** = stan z poprzedniego dnia + sprzedaż gotówkowa + gotówka od szefów − zaliczki − tankowania − wypłaty z kasetki − kwota zabrana − zakupy z kasy punktu / gotówki od klientów. To przybliżenie formuły z arkusza — do potwierdzenia.
+
+### Stawki (dniówki)
+
+- kucharz: 17 zł/h + 1 zł/h za każde pełne 500 zł utargu ponad 4000 zł,
+- pomoc: 15 zł/h + 1 zł/h za każde pełne 1000 zł ponad 4000 zł,
+- kierowca: 13 zł/h + 1 zł/h przy średniej co najmniej 3 kursów na godzinę.
+
+## Biuro / menadżer
+
+- podgląd kart z punktów na żywo (Server-Sent Events) ze szczegółami: kasetka, zespół, sprzedaż, zakupy, tankowania, bilans kierowców, ser i ciasto, pozycje do zamówienia,
+- grafik i przydział aut (powiadomienie e-mail),
+- katalog pracowników z telefonami (pod przyszłe SMS),
+- raport tygodniowy pon–nd: druk A4 i eksport CSV do Excela,
+- zatwierdzenie tygodniówki jako niezmienny snapshot; późniejsze zmiany kart są oznaczane jako niezgodne,
+- rejestr wypłat (gotówka / przelew poza systemem) — system nie wysyła pieniędzy.
+
+## Synchronizacja
+
+Każda zmiana zapisuje się lokalnie i trafia do kolejki. Aplikacja ponawia wysyłkę po odzyskaniu połączenia. Równoczesna edycja tej samej karty na dwóch stanowiskach daje **konflikt** zamiast nadpisania — można pobrać wersję serwera albo świadomie nadpisać ją lokalną. Nie czyść danych witryny, dopóki kolejka nie jest pusta.
+
+Service worker działa w trybie „najpierw sieć”: po aktualizacji stanowiska od razu dostają nową wersję, a offline korzystają z ostatniej pobranej.
+
+## Powiadomienia e-mail
 
 ```powershell
 $env:SMTP_HOST = "smtp.example.com"
@@ -48,8 +85,33 @@ $env:SMTP_FROM = "Vulpine Pizza <konto@example.com>"
 npm.cmd start
 ```
 
-`SMTP_USER` i `SMTP_PASS` muszą być podane razem; `SMTP_FROM` może być pominięte, jeśli ustawiono `SMTP_USER`. Odbiorcę można zmienić zmienną `MANAGER_EMAIL`; domyślnie jest to adres wskazany powyżej. Wiadomości oczekujące zostaną wysłane po uruchomieniu serwera z poprawnym SMTP, a nieudane można ponowić w widoku menadżera. Numery wygenerowane dla katalogu demonstracyjnego są puste — należy wpisać i zapisać prawdziwe numery kontaktowe przed przyszłą integracją SMS.
+`SMTP_USER` i `SMTP_PASS` podaje się razem. Bez SMTP wiadomości czekają w kolejce widocznej u menadżera i wyślą się po skonfigurowaniu. Nie zapisuj haseł w repozytorium.
 
-## Ważne ograniczenia prototypu
+## Struktura
 
-Ta wersja nie ma logowania, kontroli uprawnień, mechanizmu kopii zapasowych ani wykonywania wypłat. Zatwierdzenie tygodniówki zapisuje wpisane nazwisko bez weryfikacji tożsamości. Nie wystawiaj serwera do publicznego internetu; przed użyciem produkcyjnym dodaj uwierzytelnianie, role, kopie zapasowe, politykę retencji oraz uzgodnij układ importu do istniejącego arkusza i wydruku. Dane przeglądarki są lokalne dla danego profilu/komputera; nie czyść danych witryny, dopóki kolejka nie zostanie zsynchronizowana.
+```
+src/
+  server.mjs          serwer HTTP(S), API, SQLite, SSE
+  domain.mjs          punkty, kanały, stawki, raport tygodniowy, walidacja karty
+  demo-directory.mjs  katalog demonstracyjny pracowników i aut
+  email.mjs           wysyłka SMTP (nodemailer)
+public/
+  index.html, style.css, app.js   interfejs PWA
+  sheet-model.js      logika sekcji z arkusza (bez DOM; używana też przez serwer i testy)
+  sheet-ui.js         panele sekcji z arkusza
+  format.js           polskie formaty liczb i dat
+  sw.js, manifest.webmanifest, ikony
+test/                 testy node --test
+narzedzia/            osobne narzędzia niezwiązane z aplikacją (Dyrygent Dysków)
+```
+
+API (JSON): `GET /api/config`, `GET|PUT /api/cards/:punkt/:data`, `GET /api/cards?from&to`, `GET|POST /api/schedules`, `GET /api/notifications`, `POST /api/notifications/:id/retry`, `GET|POST /api/payroll-approvals`, `GET|POST /api/payouts`, `PUT /api/employees/:id`, `GET /api/events` (SSE).
+
+## Ograniczenia
+
+- brak logowania, ról i weryfikacji tożsamości (zatwierdzenie tygodniówki zapisuje wpisane nazwisko) — planowane Cloudflare Access,
+- brak kopii zapasowych i polityki retencji bazy,
+- punkty 3 i 4 bez nazw; katalog pracowników i aut jest demonstracyjny,
+- Stan MAX w spisie jest wspólny dla punktów (mechanizm nadpisań per punkt jest w `sheet-model.js`, bez UI),
+- wygląd karty będzie dopasowany do układu arkusza w kolejnym etapie,
+- kolejne etapy łańcucha z arkuszy: tygodniowa karta rozliczeniowa (kadry dzień po dniu, kwitki dla kierowców do druku) i arkusz szefów.
