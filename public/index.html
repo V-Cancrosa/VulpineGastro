@@ -5,8 +5,11 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <meta name="theme-color" content="#17251e">
     <title>Vulpine Pizza — Karta Dnia</title>
-    <link rel="manifest" href="/manifest.webmanifest">
-    <link rel="stylesheet" href="/style.css">
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="./icon-192.png">
+    <link rel="manifest" href="./manifest.webmanifest">
+    <link rel="stylesheet" href="./style.css">
+    <style>.hidden { display: none !important; }</style>
   </head>
   <body>
     <header class="topbar">
@@ -64,71 +67,76 @@
             </div>
             <form id="cashForm" class="form">
               <label>Oczekiwany stan poprzedniego dnia (zł)
-                <input name="previousCash" type="number" min="0" step="0.01" inputmode="decimal">
+                <input name="previousCash" type="text" inputmode="decimal" data-amount placeholder="0,00" autocomplete="off">
               </label>
               <label>Przeliczono w kasetce (zł)
-                <input name="countedCash" type="number" min="0" step="0.01" inputmode="decimal">
+                <input name="countedCash" type="text" inputmode="decimal" data-amount placeholder="0,00" autocomplete="off">
               </label>
               <label>Weryfikujący kucharz
-                <input name="cashVerifiedBy" maxlength="120" autocomplete="name" required>
+                <input name="cashVerifiedBy" maxlength="120" list="cashCookOptions" autocomplete="off" placeholder="Wybierz kucharza z karty" required>
+                <datalist id="cashCookOptions"></datalist>
               </label>
+              <div class="two-col">
+                <label>Wypłaty z kasetki (zł)
+                  <input name="cashPayouts" type="text" inputmode="decimal" data-amount placeholder="0,00" autocomplete="off">
+                </label>
+                <label>Kwota zabrana (zł)
+                  <input name="cashTaken" type="text" inputmode="decimal" data-amount placeholder="0,00" autocomplete="off">
+                </label>
+              </div>
               <button class="button primary" type="submit">Zapisz weryfikację</button>
             </form>
+            <div id="cashExtras" class="sheet-sums"></div>
           </article>
 
-          <article class="panel">
+          <article class="panel wide">
             <div class="section-title">
               <span class="step">02</span>
               <div><h3>Zespół i zmiana</h3><p>Godziny służą do obliczenia czasu i dniówki.</p></div>
             </div>
             <form id="workerForm" class="form">
-              <div class="two-col">
-                <label>Imię i nazwisko
-                  <input name="name" maxlength="120" autocomplete="name" required>
-                </label>
-                <label>Identyfikator (opcjonalnie)
-                  <input name="employeeId" maxlength="40">
-                </label>
+              <div class="table-wrap team-table-wrap">
+                <table class="team-table">
+                  <thead><tr><th>Rola</th><th>Ekipa punktu · wyszukaj pracownika</th><th>Wejście</th><th>Auto</th><th></th></tr></thead>
+                  <tbody>
+                    <tr data-role="kucharz">
+                      <th scope="row">Kucharz</th>
+                      <td><input type="search" data-employee-search list="cookOptions" placeholder="Wpisz nazwisko…" autocomplete="off" aria-label="Wyszukaj kucharza"></td>
+                      <td><input name="checkIn" type="time" step="60" lang="pl-PL" aria-label="Godzina wejścia kucharza"></td>
+                      <td class="vehicle-cell">—</td>
+                      <td><button class="small-button" type="submit">Dodaj</button></td>
+                    </tr>
+                    <tr data-role="pomoc">
+                      <th scope="row">Pomoc kuchenna</th>
+                      <td><input type="search" data-employee-search list="assistantOptions" placeholder="Wpisz nazwisko…" autocomplete="off" aria-label="Wyszukaj pomoc kuchenną"></td>
+                      <td><input name="checkIn" type="time" step="60" lang="pl-PL" aria-label="Godzina wejścia pomocy"></td>
+                      <td class="vehicle-cell">—</td>
+                      <td><button class="small-button" type="submit">Dodaj</button></td>
+                    </tr>
+                    <tr data-role="kierowca">
+                      <th scope="row">Kierowca</th>
+                      <td><input type="search" data-employee-search list="driverOptions" placeholder="Wpisz nazwisko…" autocomplete="off" aria-label="Wyszukaj kierowcę"></td>
+                      <td><input name="checkIn" type="time" step="60" lang="pl-PL" aria-label="Godzina wejścia kierowcy"></td>
+                      <td><select name="vehicleId" aria-label="Auto kierowcy"><option value="">Bez auta</option></select></td>
+                      <td><button class="small-button" type="submit">Dodaj</button></td>
+                    </tr>
+                  </tbody>
+                </table>
               </div>
-              <div class="two-col">
-                <label>Rola
-                  <select name="role" required>
-                    <option value="kucharz">Kucharz</option>
-                    <option value="pomoc">Pomoc kuchenna</option>
-                    <option value="kierowca">Kierowca</option>
-                  </select>
-                </label>
-                <label>Wejście
-                  <input name="checkIn" type="datetime-local" required>
-                </label>
+              <datalist id="cookOptions"></datalist>
+              <datalist id="assistantOptions"></datalist>
+              <datalist id="driverOptions"></datalist>
+              <p id="scheduleInfo" class="notice" role="status">Brak wpisu w grafiku dla wybranej osoby i dnia.</p>
+              <div class="driver-fields hidden">
+                <fieldset class="checklist">
+                  <legend>Kontrola auta przed jazdą</legend>
+                  <label><input name="checkTires" type="checkbox"> Opony</label>
+                  <label><input name="checkLights" type="checkbox"> Światła</label>
+                  <label><input name="checkBrakes" type="checkbox"> Hamulce</label>
+                  <label><input name="checkFluids" type="checkbox"> Płyny</label>
+                  <label><input name="checkDamage" type="checkbox"> Uszkodzenia</label>
+                </fieldset>
               </div>
-              <div class="two-col">
-                <label>Samochód
-                  <select name="vehicleId">
-                    <option value="">Nie dotyczy</option>
-                    <option value="auto-1">Auto 1</option>
-                    <option value="auto-2">Auto 2</option>
-                    <option value="auto-3">Auto 3</option>
-                    <option value="auto-4">Auto 4</option>
-                    <option value="auto-5">Auto 5</option>
-                    <option value="auto-6">Auto 6</option>
-                    <option value="auto-7">Auto 7</option>
-                    <option value="auto-8">Auto 8</option>
-                  </select>
-                </label>
-                <label>Kursy (dla kierowcy)
-                  <input name="trips" type="number" min="0" step="1" value="0">
-                </label>
-              </div>
-              <fieldset class="checklist">
-                <legend>Kontrola auta przed jazdą</legend>
-                <label><input name="checkTires" type="checkbox"> Opony</label>
-                <label><input name="checkLights" type="checkbox"> Światła</label>
-                <label><input name="checkBrakes" type="checkbox"> Hamulce</label>
-                <label><input name="checkFluids" type="checkbox"> Płyny</label>
-                <label><input name="checkDamage" type="checkbox"> Uszkodzenia</label>
-              </fieldset>
-              <button class="button primary" type="submit">Dodaj do zmiany</button>
             </form>
             <div id="workersList" class="record-list"></div>
           </article>
@@ -142,12 +150,33 @@
               <label>Kierowca
                 <select name="workerId" required></select>
               </label>
-              <div class="two-col">
+              <div id="singleFuelFields" class="two-col">
                 <label>Kwota faktury (zł)
-                  <input name="amount" type="number" min="0" step="0.01" required>
+                  <input name="amount" type="text" inputmode="decimal" data-amount required placeholder="0,00" autocomplete="off">
                 </label>
                 <label>Litry (opcjonalnie)
-                  <input name="liters" type="number" min="0" step="0.01">
+                  <input name="liters" type="text" inputmode="decimal" data-decimal data-max-decimals="3" placeholder="0,000" autocomplete="off">
+                </label>
+              </div>
+              <label>Rodzaj paliwa
+                <select name="fuelType">
+                  <option value="lpg" selected>LPG</option>
+                  <option value="petrol">Benzyna</option>
+                  <option value="both">LPG + benzyna</option>
+                </select>
+              </label>
+              <div id="mixedFuelFields" class="two-col hidden">
+                <label>Kwota LPG (zł)
+                  <input name="lpgAmount" type="text" inputmode="decimal" data-amount placeholder="0,00" autocomplete="off">
+                </label>
+                <label>Kwota benzyny (zł)
+                  <input name="petrolAmount" type="text" inputmode="decimal" data-amount placeholder="0,00" autocomplete="off">
+                </label>
+                <label>Litry LPG (opcjonalnie)
+                  <input name="lpgLiters" type="text" inputmode="decimal" data-decimal data-max-decimals="3" placeholder="0,000" autocomplete="off">
+                </label>
+                <label>Litry benzyny (opcjonalnie)
+                  <input name="petrolLiters" type="text" inputmode="decimal" data-decimal data-max-decimals="3" placeholder="0,000" autocomplete="off">
                 </label>
               </div>
               <label>Numer faktury / paragonu
@@ -172,7 +201,7 @@
                   </select>
                 </label>
                 <label>Kwota (zł)
-                  <input name="amount" type="number" min="0" step="0.01" required>
+                  <input name="amount" type="text" inputmode="decimal" data-amount required placeholder="0,00" autocomplete="off">
                 </label>
               </div>
               <div class="two-col">
@@ -230,19 +259,26 @@
               <div class="two-col">
                 <label>Kanał
                   <select name="channel">
-                    <option>Na miejscu / wynos</option><option>Uber</option><option>Bolt</option>
-                    <option>Wolt</option><option>Strona WWW</option>
+                    <option>Na miejscu / wynos</option><option>E-Restaurant</option><option>Pyszne</option>
+                    <option>Glovo</option><option>Bolt</option><option>Wolt</option>
+                    <option>Uber</option><option>Strona WWW</option>
                   </select>
                 </label>
                 <label>Płatność
-                  <select name="payment"><option>Gotówka</option><option>Karta</option></select>
+                  <select name="payment"><option>Gotówka</option><option>Karta</option><option>Zapłacone</option></select>
                 </label>
               </div>
-              <label>Kwota (zł)
-                <input name="amount" type="number" min="0" step="0.01" required>
-              </label>
+              <div class="two-col">
+                <label>Kwota (zł)
+                  <input name="amount" type="text" inputmode="decimal" data-amount required placeholder="0,00" autocomplete="off">
+                </label>
+                <label>Ilość zamówień
+                  <input name="count" type="text" inputmode="numeric" placeholder="0" autocomplete="off">
+                </label>
+              </div>
               <button class="button primary" type="submit">Dodaj pozycję sprzedaży</button>
             </form>
+            <div id="salesSheet"></div>
             <div id="salesSummary" class="record-list"></div>
           </article>
 
@@ -253,7 +289,7 @@
             </div>
             <form id="ownerCashForm" class="form">
               <label>Kwota (zł)
-                <input name="amount" type="number" min="0" step="0.01" required>
+                <input name="amount" type="text" inputmode="decimal" data-amount required placeholder="0,00" autocomplete="off">
               </label>
               <label>Opis / osoba przekazująca
                 <input name="note" maxlength="160">
@@ -261,6 +297,30 @@
               <button class="button primary" type="submit">Zapisz wpłatę</button>
             </form>
             <div id="ownerCashList" class="record-list"></div>
+          </article>
+
+          <article class="panel">
+            <div class="section-title">
+              <span class="step">08</span>
+              <div><h3>Ser i ciasto — stany</h3><p>Stan sera oraz kulek na start i koniec zmiany; „Zeszło” liczy się samo.</p></div>
+            </div>
+            <div id="stockPanelBody" class="form"></div>
+          </article>
+
+          <article class="panel wide">
+            <div class="section-title">
+              <span class="step">09</span>
+              <div><h3>Bilans kierowców i zaliczki</h3><p>Jak w arkuszu: „Do oddania” = wydawka + gotówka + jedzenie − wydatki, tankowanie i zaliczka.</p></div>
+            </div>
+            <div id="driversPanelBody" class="form"></div>
+          </article>
+
+          <article class="panel wide">
+            <div class="section-title">
+              <span class="step">10</span>
+              <div><h3>Spis stanów i zamówienia</h3><p>Makro, Gastromax, Ali-Baba i Opakowania — „Zamówić” = Stan MAX − aktualny stan.</p></div>
+            </div>
+            <div id="ordersPanelBody" class="form"></div>
           </article>
         </div>
 
@@ -286,7 +346,7 @@
         <div class="manager-actions">
           <button id="printButton" class="button primary" type="button">Drukuj raport A4</button>
           <button id="exportButton" class="button secondary" type="button">Eksport do Excela (CSV)</button>
-          <label class="manager-name">Zatwierdza
+          <label class="manager-name">Menadżer
             <input id="managerNameInput" maxlength="120" autocomplete="name" placeholder="Imię i nazwisko">
           </label>
           <label>Wypłata
@@ -294,6 +354,60 @@
           </label>
           <button id="approvePayrollButton" class="button secondary" type="button">Zatwierdź tygodniówkę</button>
         </div>
+        <article class="panel manager-schedule-panel">
+          <div class="section-title">
+            <span class="step">G</span>
+            <div><h3>Grafik i przydział samochodów</h3><p>Planowane wejście, punkt i auto kierowcy; zmiany są wysyłane e-mailem.</p></div>
+          </div>
+          <form id="scheduleForm" class="form manager-schedule-form">
+            <div class="two-col">
+              <label>Data pracy
+                <input name="workDate" type="date" required>
+              </label>
+              <label>Punkt
+                <select name="locationId" required></select>
+              </label>
+              <label>Pracownik
+                <select name="employeeId" required>
+                  <option value="">Wybierz pracownika</option>
+                </select>
+              </label>
+              <label>Planowane wejście (24h)
+                <input name="scheduledStart" type="time" step="60" lang="pl-PL" value="14:00" required>
+              </label>
+            </div>
+            <label id="scheduleVehicleField" class="hidden">Samochód kierowcy
+              <select name="vehicleId"><option value="">Bez przypisanego auta</option></select>
+            </label>
+            <button class="button primary" type="submit">Zapisz grafik i przydział</button>
+          </form>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Data</th><th>Punkt</th><th>Pracownik</th><th>Telefon</th><th>Plan</th><th>Auto</th><th>Ustawił(a)</th></tr></thead>
+              <tbody id="managerSchedulesBody"></tbody>
+            </table>
+          </div>
+          <p id="scheduleEmpty" class="empty-state">Brak wpisów w grafiku dla wybranego dnia.</p>
+          <p id="notificationStatus" class="notice" role="status"></p>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Powiadomienie e-mail</th><th>Odbiorca</th><th>Status</th><th>Wysłano / błąd</th></tr></thead>
+              <tbody id="notificationsBody"></tbody>
+            </table>
+          </div>
+        </article>
+        <article class="panel roster-panel">
+          <div class="section-title">
+            <span class="step">K</span>
+            <div><h3>Katalog pracowników i telefony</h3><p>Numery są przechowywane na serwerze i będą mogły służyć do przyszłych powiadomień SMS.</p></div>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Pracownik</th><th>Rola</th><th>Telefon</th><th></th></tr></thead>
+              <tbody id="managerEmployeesBody"></tbody>
+            </table>
+          </div>
+        </article>
         <article class="panel">
           <div class="section-title">
             <span class="step">A</span>
@@ -334,6 +448,7 @@
       </section>
     </main>
     <footer>Wewnętrzny system · dzień pracy 14:00–02:00 · tydzień poniedziałek–niedziela</footer>
-    <script src="/app.js" defer></script>
+    <script type="module" src="./app.js"></script>
+    <noscript><p class="alert">Do pracy z Kartą Dnia włącz JavaScript i uruchom aplikację przez lokalny serwer.</p></noscript>
   </body>
 </html>

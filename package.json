@@ -1,0 +1,20 @@
+{
+  "name": "vulpine-pizza",
+  "version": "0.2.0",
+  "description": "Karta Dnia dla punktów gastronomicznych — PWA offline-first z serwerem Node i SQLite.",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "dependencies": {
+    "nodemailer": "^10.6.0"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "wrangler": "4.166.0"
+  }
+}
