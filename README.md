@@ -2,11 +2,35 @@
 
 Aplikacja PWA dla gastronomii z kilkoma punktami. Każdy punkt codziennie wypełnia **Kartę Dnia** (dotąd arkusz „Lista Dnia” w Google Sheets), a biuro widzi zsynchronizowane karty na żywo, tygodniówkę i wypłaty.
 
-Aplikacja działa offline: karta zapisuje się lokalnie w przeglądarce (IndexedDB) i wysyła na serwer, gdy jest połączenie. Serwer przechowuje wersje kart w SQLite.
+Aplikacja działa offline: karta zapisuje się lokalnie w przeglądarce (IndexedDB) i wysyła na serwer, gdy jest połączenie. Docelowo działa na **Cloudflare** (Worker + baza D1, logowanie przez Cloudflare Access); ten sam kod można też uruchomić lokalnie na Node z bazą SQLite.
 
-> Status: prototyp. Brak logowania i ról — nie wystawiaj serwera do internetu bez warstwy dostępu (planowane: Cloudflare Access). Szczegóły w sekcji [Ograniczenia](#ograniczenia).
+> Status: prototyp. Logowanie zapewnia wyłącznie Cloudflare Access przed adresem aplikacji — serwera lokalnego nie wystawiaj do internetu. Szczegóły w sekcji [Ograniczenia](#ograniczenia).
 
-## Uruchomienie
+## Cloudflare (produkcja)
+
+| Element | Wartość |
+|---|---|
+| Worker | `vulpinegastro` (`src/worker.mjs`, konfiguracja `wrangler.jsonc`) |
+| Adres | `https://vulpinegastro.vulpescancrosa.workers.dev` |
+| Baza | D1 `vulpinegastro` (binding `DB`), schemat tworzy się sam przy pierwszym żądaniu |
+| Pliki aplikacji | Workers Static Assets z `public/`; Worker obsługuje tylko `/api/*` |
+| Logowanie | Cloudflare Access, aplikacja „VulpineGastro – Karta Dnia” (polityka „Tylko właściciel”) |
+
+Wdrożenie z komputera z Node.js:
+
+```powershell
+npm.cmd install
+npx.cmd wrangler login
+npx.cmd wrangler deploy
+```
+
+Albo automatycznie: w panelu Cloudflare → Workers & Pages → `vulpinegastro` → Settings → Build połącz repozytorium GitHub; każdy merge do `main` wdraża nową wersję.
+
+**Dostęp dla punktów i biura** dodaje się w Cloudflare Zero Trust → Access → Applications → „VulpineGastro – Karta Dnia” → Policies: dopisz adresy e-mail (lub grupę). Pracownik loguje się kodem wysłanym na e-mail albo kontem Google.
+
+Różnice względem serwera lokalnego: zamiast podglądu na żywo (SSE) aplikacja odświeża dane co 20 s; wysyłka e-mail o grafiku nie jest jeszcze podłączona (wiadomości czekają w kolejce widocznej u menadżera).
+
+## Uruchomienie lokalne
 
 Wymagany Node.js **22.13+** (wbudowany moduł `node:sqlite`).
 
@@ -91,7 +115,10 @@ npm.cmd start
 
 ```
 src/
-  server.mjs          serwer HTTP(S), API, SQLite, SSE
+  api.mjs             API (Request → Response), wspólne dla Node i Cloudflare
+  db.mjs              schemat bazy i adaptery node:sqlite / D1
+  worker.mjs          Cloudflare Worker (D1 + Static Assets)
+  server.mjs          lokalny serwer Node (pliki, API, podgląd na żywo SSE)
   domain.mjs          punkty, kanały, stawki, raport tygodniowy, walidacja karty
   demo-directory.mjs  katalog demonstracyjny pracowników i aut
   email.mjs           wysyłka SMTP (nodemailer)
@@ -109,7 +136,8 @@ API (JSON): `GET /api/config`, `GET|PUT /api/cards/:punkt/:data`, `GET /api/card
 
 ## Ograniczenia
 
-- brak logowania, ról i weryfikacji tożsamości (zatwierdzenie tygodniówki zapisuje wpisane nazwisko) — planowane Cloudflare Access,
+- logowanie tylko przez Cloudflare Access; aplikacja nie rozróżnia jeszcze ról (punkt / biuro), a zatwierdzenie tygodniówki zapisuje wpisane nazwisko,
+- na Cloudflare brak wysyłki e-mail (kolejka czeka) i podglądu na żywo (jest odświeżanie co 20 s),
 - brak kopii zapasowych i polityki retencji bazy,
 - punkty 3 i 4 bez nazw; katalog pracowników i aut jest demonstracyjny,
 - Stan MAX w spisie jest wspólny dla punktów (mechanizm nadpisań per punkt jest w `sheet-model.js`, bez UI),
