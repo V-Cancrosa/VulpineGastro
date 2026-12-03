@@ -154,13 +154,14 @@ input[type="checkbox"] { accent-color: var(--green); min-height: auto; width: au
 .button:disabled { cursor: not-allowed; opacity: .48; }
 
 .record-list { border-top: 1px solid var(--line); margin-top: 9px; }
-.record { align-items: center; border-bottom: 1px solid #edf0ea; display: flex; gap: 8px; justify-content: space-between; padding: 7px 0; }
+.record { align-items: center; border-bottom: 1px solid #edf0ea; display: flex; flex-wrap: wrap; gap: 8px; justify-content: space-between; padding: 7px 0; }
 .sales-detail { border-bottom: 0; padding: 3px 0 3px 12px; }
 .record:last-child { border-bottom: 0; }
-.record-main { min-width: 0; }
+.record-main { flex: 1 1 220px; min-width: 0; }
 .record-title { font-size: 12px; font-weight: 700; overflow-wrap: anywhere; }
 .record-meta { color: var(--muted); font-size: 11px; margin-top: 3px; }
-.record-actions { align-items: center; display: flex; flex-shrink: 0; flex-wrap: wrap; gap: 7px; }
+.record-actions { align-items: center; display: flex; flex-shrink: 1; flex-wrap: wrap; gap: 7px; justify-content: flex-end; }
+.record-actions input[type="text"] { min-width: 150px; width: 150px; }
 .record-actions input[type="datetime-local"] { min-width: 185px; width: 185px; }
 .small-button { background: white; border: 1px solid var(--line); border-radius: 6px; color: var(--green); font-size: 11px; padding: 6px 8px; }
 .small-button:hover { background: var(--green-pale); }

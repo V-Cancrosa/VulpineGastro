@@ -1,5 +1,11 @@
-const CACHE_NAME = 'vulpine-pizza-shell-v8';
-const APP_SHELL = ['/', '/index.html', '/style.css', '/app.js', '/format.js', '/sheet-model.js', '/sheet-ui.js', '/manifest.webmanifest', '/favicon.svg'];
+// Service worker: najpierw sieć, w razie braku połączenia kopia z pamięci podręcznej.
+// Dzięki temu po aktualizacji aplikacji stanowiska od razu dostają nową wersję,
+// a offline nadal działają na ostatniej pobranej.
+const CACHE_NAME = 'vulpine-pizza-shell-v9';
+const APP_SHELL = [
+  '/', '/index.html', '/style.css', '/app.js', '/format.js', '/sheet-model.js', '/sheet-ui.js',
+  '/manifest.webmanifest', '/favicon.svg', '/icon-192.png', '/icon-512.png',
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
@@ -21,12 +27,15 @@ self.addEventListener('fetch', (event) => {
   if (event.request.method !== 'GET' || requestUrl.origin !== self.location.origin) return;
   if (requestUrl.pathname.startsWith('/api/')) return;
   event.respondWith(
-    caches.match(event.request).then((cached) => cached || fetch(event.request).then((response) => {
-      if (response.ok && requestUrl.pathname.startsWith('/')) {
-        const copy = response.clone();
-        caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-      }
-      return response;
-    })),
+    fetch(event.request)
+      .then((response) => {
+        if (response.ok) {
+          const copy = response.clone();
+          event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy)));
+        }
+        return response;
+      })
+      .catch(() => caches.match(event.request).then((cached) => cached
+        || (event.request.mode === 'navigate' ? caches.match('/index.html') : Response.error()))),
   );
 });

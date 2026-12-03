@@ -403,3 +403,44 @@ test('demo staff and vehicle directory stays stable after a server restart', asy
   assert.deepEqual(second.vehicles, first.vehicles);
   assert.deepEqual(second.employees, first.employees);
 });
+
+test('API odrzuca puste lub nieobiektowe ciała żądań kodem 400 zamiast 500', async (t) => {
+  const baseUrl = await startTestServer(t);
+  for (const [path, body] of [
+    ['/api/cards/location-1/2026-11-18', 'null'],
+    ['/api/payroll-approvals', '[]'],
+    ['/api/payouts', '"tekst"'],
+  ]) {
+    const response = await fetch(`${baseUrl}${path}`, {
+      method: path.startsWith('/api/cards') ? 'PUT' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body,
+    });
+    assert.equal(response.status, 400, path);
+  }
+});
+
+test('karta z sekcjami z arkusza przechodzi walidację i zapisuje się', async (t) => {
+  const baseUrl = await startTestServer(t);
+  const card = {
+    ...sampleCard(),
+    cheeseStart: 20,
+    cheeseEnd: 12.5,
+    cashPayouts: 100,
+    doughStock: { start: { small: 75, medium: 55, large: 20 }, end: { small: 70 } },
+    stockCounts: { 'makro-ser-2kg': 18 },
+    sales: [{ channel: 'Pyszne', payment: 'Zapłacone', amount: 1747, count: 26 }],
+  };
+  const response = await fetch(`${baseUrl}/api/cards/location-1/2026-11-18`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expectedVersion: 0, card }),
+  });
+  assert.equal(response.status, 200);
+  const bad = await fetch(`${baseUrl}/api/cards/location-1/2026-11-18`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ expectedVersion: 1, card: { ...card, stockCounts: { nieznana: 1 } } }),
+  });
+  assert.equal(bad.status, 400);
+});

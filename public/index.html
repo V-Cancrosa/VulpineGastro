@@ -6,6 +6,7 @@
     <meta name="theme-color" content="#17251e">
     <title>Vulpine Pizza — Karta Dnia</title>
     <link rel="icon" href="./favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="./icon-192.png">
     <link rel="manifest" href="./manifest.webmanifest">
     <link rel="stylesheet" href="./style.css">
     <style>.hidden { display: none !important; }</style>
@@ -72,7 +73,8 @@
                 <input name="countedCash" type="text" inputmode="decimal" data-amount placeholder="0,00" autocomplete="off">
               </label>
               <label>Weryfikujący kucharz
-                <input name="cashVerifiedBy" maxlength="120" autocomplete="name" required>
+                <input name="cashVerifiedBy" maxlength="120" list="cashCookOptions" autocomplete="off" placeholder="Wybierz kucharza z karty" required>
+                <datalist id="cashCookOptions"></datalist>
               </label>
               <div class="two-col">
                 <label>Wypłaty z kasetki (zł)
@@ -87,7 +89,7 @@
             <div id="cashExtras" class="sheet-sums"></div>
           </article>
 
-          <article class="panel">
+          <article class="panel wide">
             <div class="section-title">
               <span class="step">02</span>
               <div><h3>Zespół i zmiana</h3><p>Godziny służą do obliczenia czasu i dniówki.</p></div>

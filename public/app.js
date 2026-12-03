@@ -8,6 +8,7 @@ import {
   parseTime24,
 } from './format.js';
 import { renderSheetSections, setUpSheetSections } from './sheet-ui.js';
+import { doughSummary, driverBalance, mileage, orderList, virtualCash } from './sheet-model.js';
 
 const LOCATIONS = [
   { id: 'location-1', name: 'Piątkowo' },
@@ -282,10 +283,13 @@ function setNotice(message, isError = false) {
   }
 }
 
-function showSyncAlert(title, message, conflict = false) {
+// mode: false/undefined = informacja, true = błąd do poprawienia,
+// 'conflict' = konflikt synchronizacji (pokazuje przyciski wyboru wersji).
+function showSyncAlert(title, message, mode = false) {
+  const conflict = mode === 'conflict';
   const alert = document.querySelector('#syncAlert');
   alert.classList.remove('hidden', 'conflict');
-  if (conflict) alert.classList.add('conflict');
+  if (mode) alert.classList.add('conflict');
   document.querySelector('#syncAlertTitle').textContent = title;
   document.querySelector('#syncAlertMessage').textContent = message;
   document.querySelector('#conflictActions').classList.toggle('hidden', !conflict);
@@ -315,7 +319,7 @@ async function updateSyncStatus() {
     showSyncAlert(
       'Konflikt synchronizacji',
       'Karta została zmieniona na innym urządzeniu. Wybierz wersję po sprawdzeniu różnic.',
-      true,
+      'conflict',
     );
   } else if (conflicts) {
     showSyncAlert('Konflikt synchronizacji', 'Co najmniej jedna karta wymaga weryfikacji na stanowisku, które ją edytowało.');
@@ -674,6 +678,12 @@ function renderCash() {
 function renderWorkers() {
   const list = document.querySelector('#workersList');
   list.replaceChildren();
+  const cookOptions = document.querySelector('#cashCookOptions');
+  if (cookOptions) {
+    cookOptions.replaceChildren(...currentCard.workers
+      .filter((worker) => worker.role === 'kucharz')
+      .map((worker) => Object.assign(document.createElement('option'), { value: worker.name })));
+  }
   const drivers = currentCard.workers.filter((worker) => worker.role === 'kierowca');
   const fuelSelect = document.querySelector('#fuelForm select[name="workerId"]');
   fuelSelect.replaceChildren();
@@ -872,6 +882,7 @@ function addRecordHandler(formId, buildRecord, collection) {
         form.reset();
         if (formId === 'fuelForm') updateFuelFields();
       }
+      hideSyncAlert();
       if (formId === 'doughForm') {
         form.elements.small.value = '0';
         form.elements.medium.value = '0';
@@ -1007,7 +1018,7 @@ function setUpForms() {
   setUpSheetSections({
     card: () => currentCard,
     save: () => saveCurrentCard(),
-    alert: (title, message) => showSyncAlert(title, message),
+    alert: (title, message) => showSyncAlert(title, message, true),
   });
 
   addRecordHandler('ownerCashForm', (_data, form) => ({
@@ -1101,7 +1112,14 @@ function buildWeeklyRows(cards) {
       const key = worker.employeeId?.trim() || `${worker.role}:${worker.name.trim().toLocaleLowerCase('pl-PL')}`;
       const row = rows.get(key) || { name: worker.name, role: worker.role, days: new Map(), hours: 0, amount: 0 };
       const pay = payFor(worker, card);
-      row.days.set(card.workDate, { hours: pay.hours, rate: pay.rate, amount: pay.amount });
+      const day = row.days.get(card.workDate);
+      row.days.set(card.workDate, day
+        ? {
+          hours: Math.round((day.hours + pay.hours) * 100) / 100,
+          rate: Math.max(day.rate, pay.rate),
+          amount: Math.round((day.amount + pay.amount) * 100) / 100,
+        }
+        : { hours: pay.hours, rate: pay.rate, amount: pay.amount });
       row.hours = Math.round((row.hours + pay.hours) * 100) / 100;
       row.amount = Math.round((row.amount + pay.amount) * 100) / 100;
       rows.set(key, row);
@@ -1405,13 +1423,14 @@ function renderManagerCardDetails(record) {
     for (const line of lines) block.append(el('p', '', line));
     body.append(block);
   };
-  const cashDifference = card.countedCash === null || card.previousCash === null
-    ? 'Różnica: —'
-    : `Różnica: ${money(Number(card.countedCash) - Number(card.previousCash))}`;
+  const virtual = virtualCash(card);
+  const hasCounted = card.countedCash !== null && card.countedCash !== undefined;
   addBlock('Kasetka', [
     `Poprzedni stan: ${card.previousCash === null ? '—' : money(card.previousCash)}`,
-    `Przeliczono: ${card.countedCash === null ? '—' : money(card.countedCash)}`,
-    cashDifference,
+    `Stan wirtualny: ${virtual === null ? '—' : money(virtual)}`,
+    `Przeliczono: ${hasCounted ? money(card.countedCash) : '—'}`,
+    `Różnica (przeliczono − wirtualny): ${virtual === null || !hasCounted ? '—' : money(Number(card.countedCash) - virtual)}`,
+    `Wypłaty z kasetki: ${money(card.cashPayouts || 0)} · kwota zabrana: ${money(card.cashTaken || 0)}`,
     `Weryfikował(a): ${card.cashVerifiedBy || '—'}`,
   ]);
   addBlock('Zespół i wynagrodzenie', card.workers.length
@@ -1439,6 +1458,24 @@ function renderManagerCardDetails(record) {
   addBlock('Tankowania', card.fuel.length
     ? card.fuel.map((item) => `${card.workers.find((worker) => worker.id === item.workerId)?.name || 'Kierowca'} · ${fuelLabel(item)}: ${fuelAmounts(item)}${fuelLiters(item) ? ` · ${fuelLiters(item)}` : ''}${item.invoiceNumber ? ` · faktura ${item.invoiceNumber}` : ''}`)
     : ['Brak wpisów.']);
+  const drivers = card.workers.filter((worker) => worker.role === 'kierowca');
+  addBlock('Bilans kierowców', drivers.length
+    ? drivers.map((driver) => {
+      const balance = driverBalance(driver, card);
+      const km = mileage(driver);
+      return `${driver.name}: do oddania ${money(balance.handOver)} (tankowanie ${money(balance.fuel)}, zaliczka ${money(balance.advance)})${km === null ? '' : ` · ${formatNumber(km, 0)} km`}`;
+    })
+    : ['Brak kierowców.']);
+  const dough = doughSummary(card);
+  const usedText = ['small', 'medium', 'large'].map((size) => (dough.used[size] === null ? '—' : dough.used[size])).join(' / ');
+  addBlock('Ser i ciasto', [
+    `Ser: start ${card.cheeseStart ?? '—'} · koniec ${card.cheeseEnd ?? '—'}`,
+    `Ciasto zeszło (M / Ś / D): ${usedText}`,
+  ]);
+  const toOrder = orderList(card).filter((item) => item.toOrder > 0);
+  addBlock('Do zamówienia', toOrder.length
+    ? toOrder.map((item) => `${item.vendor} · ${item.name.replace('|', ' ·')}: ${item.toOrder}`)
+    : ['Brak pozycji (lub spis nieuzupełniony).']);
   addBlock('Partie ciasta', card.doughBatches.length
     ? card.doughBatches.map((item) => `${item.label || 'Partia'}: małe ${item.small}, średnie ${item.medium}, duże ${item.large}`)
     : ['Brak wpisów.']);

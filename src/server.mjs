@@ -17,6 +17,7 @@ const MIME_TYPES = new Map([
   ['.ico', 'image/x-icon'],
   ['.js', 'text/javascript; charset=utf-8'],
   ['.json', 'application/json; charset=utf-8'],
+  ['.png', 'image/png'],
   ['.svg', 'image/svg+xml'],
   ['.webmanifest', 'application/manifest+json; charset=utf-8'],
 ]);
@@ -35,6 +36,12 @@ function sendJson(response, status, value) {
     'X-Content-Type-Options': 'nosniff',
   });
   response.end(JSON.stringify(value));
+}
+
+async function readJsonObject(request, message = 'Treść żądania musi być obiektem JSON.') {
+  const body = await readJson(request);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, message);
+  return body;
 }
 
 async function readJson(request) {
@@ -498,7 +505,7 @@ export function createAppServer({
       }
 
       if (url.pathname === '/api/payroll-approvals' && request.method === 'POST') {
-        const body = await readJson(request);
+        const body = await readJsonObject(request);
         const weekStart = body.weekStart;
         const managerName = typeof body.managerName === 'string' ? body.managerName.trim() : '';
         if (!validWeekStart(weekStart)) throw new HttpError(400, 'Początek tygodnia musi być poniedziałkiem.');
@@ -571,7 +578,7 @@ export function createAppServer({
       }
 
       if (url.pathname === '/api/payouts' && request.method === 'POST') {
-        const body = await readJson(request);
+        const body = await readJsonObject(request);
         const weekStart = body.weekStart;
         const managerName = typeof body.managerName === 'string' ? body.managerName.trim() : '';
         const key = typeof body.employeeKey === 'string' ? body.employeeKey : '';
@@ -707,7 +714,7 @@ export function createAppServer({
       if (cardPath && request.method === 'PUT') {
         const locationId = decodeURIComponent(cardPath[1]);
         const workDate = cardPath[2];
-        const body = await readJson(request);
+        const body = await readJsonObject(request);
         if (!Number.isInteger(body.expectedVersion) || body.expectedVersion < 0) {
           throw new HttpError(400, 'Brak prawidłowej wersji bazowej karty.');
         }
