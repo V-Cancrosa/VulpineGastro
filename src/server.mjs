@@ -67,6 +67,10 @@ export function createAppServer({
   publicDir = DEFAULT_PUBLIC_DIR,
   mailSender = createEmailSender(),
   managerEmail = process.env.MANAGER_EMAIL || 'vulpescancrosa@gmail.com',
+  ownerEmails = (process.env.OWNER_EMAILS || 'vulpescancrosa@gmail.com').split(','),
+  // Serwer lokalny nie ma logowania: każde żądanie wykonuje się jako jedno konto
+  // (domyślnie właściciel). Na Cloudflare tożsamość daje Cloudflare Access.
+  resolveUser = async () => ({ email: process.env.VULPINE_LOCAL_USER || ownerEmails[0] }),
 } = {}) {
   const tlsKeyFile = process.env.TLS_KEY_FILE;
   const tlsCertFile = process.env.TLS_CERT_FILE;
@@ -79,7 +83,9 @@ export function createAppServer({
   const broadcast = (event, data) => {
     for (const client of clients) client.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
   };
-  const api = createApi({ db, mailSender, managerEmail, liveEvents: true, broadcast });
+  const api = createApi({
+    db, mailSender, managerEmail, liveEvents: true, broadcast, resolveUser, ownerEmails,
+  });
   const ready = ensureSchema(db).then(() => api.ensureSeeded()).then(() => api.deliverPending());
 
   const handler = async (request, response) => {

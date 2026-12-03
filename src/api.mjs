@@ -89,6 +89,42 @@ function employeeKey(employee) {
     || `${employee.role}:${employee.name.trim().toLocaleLowerCase('pl-PL')}`;
 }
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const ROLES = {
+  punkt: 'Punkt',
+  menadzer: 'Menadżer',
+  serwis: 'Serwis',
+};
+
+function isOffice(user) {
+  return user.role === 'menadzer' || user.role === 'serwis';
+}
+
+function requireOffice(user) {
+  if (!isOffice(user)) throw new HttpError(403, 'Ta funkcja jest dostępna tylko dla biura (menadżer, serwis).');
+}
+
+function requireService(user) {
+  if (user.role !== 'serwis') throw new HttpError(403, 'Konta może zmieniać tylko serwis.');
+}
+
+function requireLocation(user, locationId) {
+  if (user.role === 'punkt' && user.locationId !== locationId) {
+    throw new HttpError(403, 'To konto ma dostęp tylko do swojego punktu.');
+  }
+}
+
+function publicUser(row) {
+  return {
+    email: row.email,
+    role: row.role,
+    locationId: row.location_id ?? null,
+    label: row.label ?? '',
+    createdAt: row.created_at ?? null,
+    createdBy: row.created_by ?? null,
+  };
+}
+
 const CARD_COLUMNS = 'location_id, work_date, version, updated_at, payload';
 const SCHEDULE_SELECT = `
   SELECT s.id, s.employee_id AS employeeId, e.name AS employeeName,
@@ -107,9 +143,15 @@ const SCHEDULE_SELECT = `
  * @param {string} options.managerEmail odbiorca powiadomień
  * @param {boolean} options.liveEvents czy serwer obsługuje /api/events (SSE)
  * @param {(event: string, data: object) => void} [options.broadcast]
+ * @param {(request: Request) => Promise<{email: string}|null>} options.resolveUser kto wysłał żądanie
+ * @param {string[]} [options.ownerEmails] konta serwisu, które zawsze mają pełny dostęp
  */
-export function createApi({ db, mailSender = null, managerEmail, liveEvents = false, broadcast = () => {} }) {
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(managerEmail || '')) throw new Error('MANAGER_EMAIL musi być prawidłowym adresem e-mail.');
+export function createApi({
+  db, mailSender = null, managerEmail, liveEvents = false, broadcast = () => {}, resolveUser, ownerEmails = [],
+}) {
+  if (!EMAIL_PATTERN.test(managerEmail || '')) throw new Error('MANAGER_EMAIL musi być prawidłowym adresem e-mail.');
+  if (typeof resolveUser !== 'function') throw new Error('Brak sposobu ustalenia zalogowanego użytkownika.');
+  const owners = new Set(ownerEmails.map((email) => email.trim().toLowerCase()).filter(Boolean));
   let seeded = null;
   const ensureSeeded = () => {
     seeded ??= seedDemoDirectory(db).catch((error) => {
@@ -165,17 +207,21 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
       FROM payroll_approvals WHERE week_start = ? ORDER BY id DESC LIMIT 1`, weekStart);
   }
 
-  async function route(request, url) {
+  async function currentUser(email) {
+    if (owners.has(email)) return { email, role: 'serwis', locationId: null, label: 'Właściciel', owner: true };
+    const row = await db.get('SELECT email, role, location_id, label FROM users WHERE email = ?', email);
+    return row ? { ...publicUser(row), owner: false } : null;
+  }
+
+  async function route(request, url, user) {
     const { pathname } = url;
     const method = request.method;
 
-    if (method === 'GET' && pathname === '/api/health') {
-      return json(200, { ok: true, serverTime: new Date().toISOString() });
-    }
-
     if (method === 'GET' && pathname === '/api/config') {
       return json(200, {
-        locations: LOCATIONS,
+        user,
+        roles: ROLES,
+        locations: user.role === 'punkt' ? LOCATIONS.filter((location) => location.id === user.locationId) : LOCATIONS,
         vehicles: await db.all('SELECT id, registration, fuel FROM vehicles ORDER BY id'),
         employees: await db.all('SELECT id, name, role, phone FROM employees ORDER BY role, name'),
         managerEmail,
@@ -188,6 +234,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
 
     const employeePath = pathname.match(/^\/api\/employees\/([^/]+)$/);
     if (employeePath && method === 'PUT') {
+      requireOffice(user);
       const employeeId = decodeURIComponent(employeePath[1]);
       const body = await readJsonObject(request);
       if (body.phone !== undefined && typeof body.phone !== 'string') throw new HttpError(400, 'Numer telefonu musi być tekstem.');
@@ -205,7 +252,11 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
     if (pathname === '/api/schedules' && method === 'GET') {
       const fromDate = url.searchParams.get('from') || '';
       const toDate = url.searchParams.get('to') || fromDate;
-      const locationId = url.searchParams.get('locationId');
+      let locationId = url.searchParams.get('locationId');
+      if (user.role === 'punkt') {
+        if (locationId) requireLocation(user, locationId);
+        locationId = user.locationId;
+      }
       if (!validDate(fromDate) || !validDate(toDate) || toDate < fromDate) {
         throw new HttpError(400, 'Podaj prawidłowy zakres dat grafiku.');
       }
@@ -223,6 +274,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
     }
 
     if (pathname === '/api/schedules' && method === 'POST') {
+      requireOffice(user);
       const body = await readJsonObject(request);
       const employeeId = typeof body.employeeId === 'string' ? body.employeeId : '';
       const locationId = typeof body.locationId === 'string' ? body.locationId : '';
@@ -301,6 +353,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
     }
 
     if (pathname === '/api/notifications' && method === 'GET') {
+      requireOffice(user);
       return json(200, await db.all(`
         SELECT id, schedule_id AS scheduleId, recipient, subject, status,
                attempts, last_error AS lastError, created_at AS createdAt, sent_at AS sentAt
@@ -309,6 +362,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
 
     const retryPath = pathname.match(/^\/api\/notifications\/([^/]+)\/retry$/);
     if (retryPath && method === 'POST') {
+      requireOffice(user);
       if (!mailSender) throw new HttpError(503, 'Wysyłka e-mail nie jest skonfigurowana na serwerze.');
       const notification = await deliverNotification(decodeURIComponent(retryPath[1]));
       if (!notification) throw new HttpError(404, 'Nie znaleziono powiadomienia.');
@@ -317,6 +371,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
     }
 
     if (pathname === '/api/payroll-approvals' && method === 'GET') {
+      requireOffice(user);
       const weekStart = url.searchParams.get('from') || '';
       if (!validWeekStart(weekStart)) throw new HttpError(400, 'Początek tygodnia musi być poniedziałkiem.');
       const latest = await latestApproval(weekStart);
@@ -337,6 +392,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
     }
 
     if (pathname === '/api/payroll-approvals' && method === 'POST') {
+      requireOffice(user);
       const body = await readJsonObject(request);
       const weekStart = body.weekStart;
       const managerName = typeof body.managerName === 'string' ? body.managerName.trim() : '';
@@ -372,6 +428,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
     }
 
     if (pathname === '/api/payouts' && method === 'GET') {
+      requireOffice(user);
       const weekStart = url.searchParams.get('from') || '';
       if (!validWeekStart(weekStart)) throw new HttpError(400, 'Początek tygodnia musi być poniedziałkiem.');
       return json(200, await db.all(`
@@ -381,6 +438,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
     }
 
     if (pathname === '/api/payouts' && method === 'POST') {
+      requireOffice(user);
       const body = await readJsonObject(request);
       const weekStart = body.weekStart;
       const managerName = typeof body.managerName === 'string' ? body.managerName.trim() : '';
@@ -431,11 +489,14 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
       const rows = fromDate && toDate
         ? await db.all(`SELECT ${CARD_COLUMNS} FROM cards WHERE work_date >= ? AND work_date <= ? ORDER BY work_date, location_id`, fromDate, toDate)
         : await db.all(`SELECT ${CARD_COLUMNS} FROM cards ORDER BY work_date DESC, location_id`);
-      return json(200, rows.map(parseCardRow));
+      return json(200, rows
+        .filter((row) => user.role !== 'punkt' || row.location_id === user.locationId)
+        .map(parseCardRow));
     }
 
     const cardPath = pathname.match(/^\/api\/cards\/([^/]+)\/(\d{4}-\d{2}-\d{2})$/);
     if (cardPath && method === 'GET') {
+      requireLocation(user, decodeURIComponent(cardPath[1]));
       const row = await db.get(`SELECT ${CARD_COLUMNS} FROM cards WHERE location_id = ? AND work_date = ?`,
         decodeURIComponent(cardPath[1]), cardPath[2]);
       if (!row) return json(404, { error: 'Nie znaleziono Karty Dnia.' });
@@ -444,6 +505,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
 
     if (cardPath && method === 'PUT') {
       const locationId = decodeURIComponent(cardPath[1]);
+      requireLocation(user, locationId);
       const workDate = cardPath[2];
       const body = await readJsonObject(request);
       if (!Number.isInteger(body.expectedVersion) || body.expectedVersion < 0) {
@@ -483,6 +545,46 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
       return json(200, saved);
     }
 
+    if (pathname === '/api/users' && method === 'GET') {
+      requireService(user);
+      const rows = await db.all('SELECT email, role, location_id, label, created_at, created_by FROM users ORDER BY role, location_id, email');
+      return json(200, {
+        owners: [...owners],
+        users: rows.map(publicUser),
+      });
+    }
+
+    const userPath = pathname.match(/^\/api\/users\/([^/]+)$/);
+    if (userPath && method === 'PUT') {
+      requireService(user);
+      const email = decodeURIComponent(userPath[1]).trim().toLowerCase();
+      const body = await readJsonObject(request);
+      if (!EMAIL_PATTERN.test(email) || email.length > 200) throw new HttpError(400, 'Podaj prawidłowy adres e-mail.');
+      if (owners.has(email)) throw new HttpError(409, 'To konto właściciela — ma stały dostęp serwisu.');
+      if (!Object.hasOwn(ROLES, body.role)) throw new HttpError(400, 'Wybierz rolę: punkt, menadżer albo serwis.');
+      const locationId = body.role === 'punkt' ? body.locationId : null;
+      if (body.role === 'punkt' && !LOCATIONS.some((location) => location.id === locationId)) {
+        throw new HttpError(400, 'Konto punktu musi mieć wybrany punkt.');
+      }
+      const label = typeof body.label === 'string' ? body.label.trim().slice(0, 120) : '';
+      await db.run(`
+        INSERT INTO users (email, role, location_id, label, created_at, created_by)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(email) DO UPDATE SET role = excluded.role, location_id = excluded.location_id, label = excluded.label`,
+      email, body.role, locationId, label, new Date().toISOString(), user.email);
+      const row = await db.get('SELECT email, role, location_id, label, created_at, created_by FROM users WHERE email = ?', email);
+      return json(200, { user: publicUser(row) });
+    }
+
+    if (userPath && method === 'DELETE') {
+      requireService(user);
+      const email = decodeURIComponent(userPath[1]).trim().toLowerCase();
+      if (email === user.email) throw new HttpError(409, 'Nie można usunąć własnego konta.');
+      const result = await db.run('DELETE FROM users WHERE email = ?', email);
+      if (!result.changes) throw new HttpError(404, 'Nie znaleziono konta.');
+      return json(200, { deleted: email });
+    }
+
     throw new HttpError(404, 'Nieznany endpoint API.');
   }
 
@@ -492,8 +594,23 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
     /** Obsługuje żądanie /api/*. */
     async handle(request) {
       try {
+        const url = new URL(request.url);
+        if (request.method === 'GET' && url.pathname === '/api/health') {
+          return json(200, { ok: true, serverTime: new Date().toISOString() });
+        }
+        const identity = await resolveUser(request);
+        if (!identity?.email) throw new HttpError(401, 'Brak zalogowanego użytkownika. Zaloguj się przez Cloudflare Access.');
+        const email = identity.email.trim().toLowerCase();
+        const user = await currentUser(email);
+        if (!user) {
+          return json(403, {
+            error: `Konto ${email} nie ma jeszcze przypisanej roli. Poproś serwis o dodanie go w panelu „Konta”.`,
+            email,
+            code: 'no-role',
+          });
+        }
         await ensureSeeded();
-        return await route(request, new URL(request.url));
+        return await route(request, url, user);
       } catch (error) {
         const status = error instanceof HttpError ? error.status : 500;
         if (status === 500) console.error(error);

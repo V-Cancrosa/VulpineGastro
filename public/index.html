@@ -22,6 +22,7 @@
         <span id="connectionText">Sprawdzanie połączenia…</span>
         <span class="divider">|</span>
         <span id="syncText">Lokalny zapis</span>
+        <span id="userBadge" class="user-badge hidden"></span>
       </div>
     </header>
 
@@ -443,6 +444,40 @@
           </div>
           <p id="weeklyEmpty" class="empty-state">Brak wpisów czasu pracy w tym tygodniu.</p>
           <p id="payrollApproval" class="notice" role="status"></p>
+        </article>
+        <article id="accountsPanel" class="panel hidden">
+          <div class="section-title">
+            <span class="step">S</span>
+            <div><h3>Konta i dostęp</h3><p>Punkt widzi tylko swoją kartę; menadżer i serwis mają biuro i wszystkie punkty. Nowy adres dopisz też w Cloudflare Access.</p></div>
+          </div>
+          <form id="accountForm" class="form">
+            <div class="two-col">
+              <label>E-mail logowania
+                <input name="email" type="email" required autocomplete="off" placeholder="piatkowo@example.com">
+              </label>
+              <label>Rola
+                <select name="role" required>
+                  <option value="punkt">Punkt</option>
+                  <option value="menadzer">Menadżer</option>
+                  <option value="serwis">Serwis</option>
+                </select>
+              </label>
+              <label>Punkt (dla roli Punkt)
+                <select name="locationId"></select>
+              </label>
+              <label>Opis
+                <input name="label" maxlength="120" placeholder="np. komputer na kuchni">
+              </label>
+            </div>
+            <button class="button" type="submit">Zapisz konto</button>
+          </form>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>E-mail</th><th>Rola</th><th>Punkt</th><th>Opis</th><th></th></tr></thead>
+              <tbody id="accountsBody"></tbody>
+            </table>
+          </div>
+          <p id="accountsNotice" class="notice" role="status"></p>
         </article>
         <p id="managerNotice" class="notice"></p>
       </section>

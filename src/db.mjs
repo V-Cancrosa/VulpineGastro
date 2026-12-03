@@ -79,6 +79,14 @@ export const SCHEMA = [
     approval_id INTEGER NOT NULL,
     UNIQUE (week_start, employee_key)
   )`,
+  `CREATE TABLE IF NOT EXISTS users (
+    email TEXT PRIMARY KEY,
+    role TEXT NOT NULL CHECK (role IN ('punkt', 'menadzer', 'serwis')),
+    location_id TEXT,
+    label TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    created_by TEXT NOT NULL
+  )`,
 ];
 
 export function isUniqueViolation(error) {
