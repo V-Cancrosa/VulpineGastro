@@ -267,3 +267,4 @@ footer { color: #7a847d; font-size: 11px; padding: 0 24px 25px; text-align: cent
 .sheet-tabs .active { background: var(--green); color: var(--white); }
 .sheet-order-list { columns: 2; font-size: 13px; margin: 0; padding-left: 18px; }
 @media (max-width: 760px) { .sheet-order-list { columns: 1; } }
+.user-badge { border-left: 1px solid var(--line); padding-left: 10px; margin-left: 4px; font-weight: 600; }
