@@ -246,3 +246,23 @@ footer { color: #7a847d; font-size: 11px; padding: 0 24px 25px; text-align: cent
   .weekly-cell { min-width: 0; }
   .weekly-cell span { font-size: 7px; }
 }
+
+/* Sekcje z arkusza (prosty układ; wygląd wzorowany na arkuszu — do dopracowania) */
+.panel.wide { grid-column: 1 / -1; }
+.sheet-table-wrap { overflow-x: auto; }
+.sheet-table { border-collapse: collapse; font-size: 13px; width: 100%; }
+.sheet-table th, .sheet-table td { border: 1px solid var(--line); padding: 4px 6px; text-align: left; vertical-align: middle; }
+.sheet-table th { background: var(--green-pale); color: var(--green); font-weight: 700; }
+.sheet-table td:first-child { font-weight: 650; white-space: nowrap; }
+.sheet-table input { min-height: 30px; min-width: 70px; padding: 4px 6px; }
+.sheet-table tr.computed td { background: var(--paper); }
+.sheet-table tr.total td { font-weight: 800; }
+.sheet-table tr.category td { background: var(--green-pale); color: var(--green); font-weight: 800; }
+.sheet-sums { display: grid; gap: 4px; margin-top: 10px; }
+.sheet-sum { display: flex; font-size: 13px; justify-content: space-between; }
+.sheet-subtitle { font-size: 13px; margin: 12px 0 6px; }
+.sheet-note { color: var(--muted); font-size: 12px; }
+.sheet-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.sheet-tabs .active { background: var(--green); color: var(--white); }
+.sheet-order-list { columns: 2; font-size: 13px; margin: 0; padding-left: 18px; }
+@media (max-width: 760px) { .sheet-order-list { columns: 1; } }

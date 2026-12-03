@@ -74,8 +74,17 @@
               <label>Weryfikujący kucharz
                 <input name="cashVerifiedBy" maxlength="120" autocomplete="name" required>
               </label>
+              <div class="two-col">
+                <label>Wypłaty z kasetki (zł)
+                  <input name="cashPayouts" type="text" inputmode="decimal" data-amount placeholder="0,00" autocomplete="off">
+                </label>
+                <label>Kwota zabrana (zł)
+                  <input name="cashTaken" type="text" inputmode="decimal" data-amount placeholder="0,00" autocomplete="off">
+                </label>
+              </div>
               <button class="button primary" type="submit">Zapisz weryfikację</button>
             </form>
+            <div id="cashExtras" class="sheet-sums"></div>
           </article>
 
           <article class="panel">
@@ -248,19 +257,26 @@
               <div class="two-col">
                 <label>Kanał
                   <select name="channel">
-                    <option>Na miejscu / wynos</option><option>Uber</option><option>Bolt</option>
-                    <option>Wolt</option><option>Strona WWW</option>
+                    <option>Na miejscu / wynos</option><option>E-Restaurant</option><option>Pyszne</option>
+                    <option>Glovo</option><option>Bolt</option><option>Wolt</option>
+                    <option>Uber</option><option>Strona WWW</option>
                   </select>
                 </label>
                 <label>Płatność
-                  <select name="payment"><option>Gotówka</option><option>Karta</option></select>
+                  <select name="payment"><option>Gotówka</option><option>Karta</option><option>Zapłacone</option></select>
                 </label>
               </div>
-              <label>Kwota (zł)
-                <input name="amount" type="text" inputmode="decimal" data-amount required placeholder="0,00" autocomplete="off">
-              </label>
+              <div class="two-col">
+                <label>Kwota (zł)
+                  <input name="amount" type="text" inputmode="decimal" data-amount required placeholder="0,00" autocomplete="off">
+                </label>
+                <label>Ilość zamówień
+                  <input name="count" type="text" inputmode="numeric" placeholder="0" autocomplete="off">
+                </label>
+              </div>
               <button class="button primary" type="submit">Dodaj pozycję sprzedaży</button>
             </form>
+            <div id="salesSheet"></div>
             <div id="salesSummary" class="record-list"></div>
           </article>
 
@@ -279,6 +295,30 @@
               <button class="button primary" type="submit">Zapisz wpłatę</button>
             </form>
             <div id="ownerCashList" class="record-list"></div>
+          </article>
+
+          <article class="panel">
+            <div class="section-title">
+              <span class="step">08</span>
+              <div><h3>Ser i ciasto — stany</h3><p>Stan sera oraz kulek na start i koniec zmiany; „Zeszło” liczy się samo.</p></div>
+            </div>
+            <div id="stockPanelBody" class="form"></div>
+          </article>
+
+          <article class="panel wide">
+            <div class="section-title">
+              <span class="step">09</span>
+              <div><h3>Bilans kierowców i zaliczki</h3><p>Jak w arkuszu: „Do oddania” = wydawka + gotówka + jedzenie − wydatki, tankowanie i zaliczka.</p></div>
+            </div>
+            <div id="driversPanelBody" class="form"></div>
+          </article>
+
+          <article class="panel wide">
+            <div class="section-title">
+              <span class="step">10</span>
+              <div><h3>Spis stanów i zamówienia</h3><p>Makro, Gastromax, Ali-Baba i Opakowania — „Zamówić” = Stan MAX − aktualny stan.</p></div>
+            </div>
+            <div id="ordersPanelBody" class="form"></div>
           </article>
         </div>
 

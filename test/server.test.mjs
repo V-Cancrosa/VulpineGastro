@@ -330,7 +330,7 @@ test('manager can save a shift and car assignment, and queues email when SMTP is
   const schedules = await schedulesResponse.json();
   assert.equal(schedules.length, 1);
   assert.equal(schedules[0].employeeName, driver.name);
-  assert.equal(schedules[0].locationName, 'Punkt 1');
+  assert.equal(schedules[0].locationName, 'Piątkowo');
 
   const unchanged = await create({ managerName: 'Inny manager' });
   assert.equal((await unchanged.json()).unchanged, true);

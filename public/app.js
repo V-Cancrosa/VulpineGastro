@@ -7,10 +7,11 @@ import {
   parseLocalizedDecimal,
   parseTime24,
 } from './format.js';
+import { renderSheetSections, setUpSheetSections } from './sheet-ui.js';
 
 const LOCATIONS = [
-  { id: 'location-1', name: 'Punkt 1' },
-  { id: 'location-2', name: 'Punkt 2' },
+  { id: 'location-1', name: 'Piątkowo' },
+  { id: 'location-2', name: 'Rataje' },
   { id: 'location-3', name: 'Punkt 3' },
   { id: 'location-4', name: 'Punkt 4' },
 ];
@@ -666,6 +667,8 @@ function renderCash() {
   setFormValue(form, 'previousCash', currentCard.previousCash === null ? '' : formatNumber(currentCard.previousCash));
   setFormValue(form, 'countedCash', currentCard.countedCash === null ? '' : formatNumber(currentCard.countedCash));
   setFormValue(form, 'cashVerifiedBy', currentCard.cashVerifiedBy);
+  setFormValue(form, 'cashPayouts', currentCard.cashPayouts === null || currentCard.cashPayouts === undefined ? '' : formatNumber(currentCard.cashPayouts));
+  setFormValue(form, 'cashTaken', currentCard.cashTaken === null || currentCard.cashTaken === undefined ? '' : formatNumber(currentCard.cashTaken));
 }
 
 function renderWorkers() {
@@ -790,6 +793,7 @@ function renderAll() {
   renderStatus();
   renderCash();
   renderWorkers();
+  renderSheetSections(currentCard);
   renderRecords('fuelList', currentCard.fuel,
     (item) => `${currentCard.workers.find((worker) => worker.id === item.workerId)?.name ?? 'Kierowca'} · ${fuelAmounts(item)} · razem ${money(item.amount)}`,
     (item) => `${fuelLiters(item) ? `${fuelLiters(item)} · ` : ''}Faktura: ${item.invoiceNumber || 'brak numeru'}`,
@@ -821,7 +825,7 @@ function renderAll() {
     for (const sale of sales) {
       const detail = el('div', 'record sales-detail');
       detail.append(
-        el('div', 'record-meta', `Pozycja: ${money(sale.amount)}`),
+        el('div', 'record-meta', `Pozycja: ${money(sale.amount)}${sale.count ? ` · ${sale.count} zam.` : ''}`),
       );
       if (currentCard.status !== 'closed') {
         const remove = el('button', 'small-button', 'Usuń');
@@ -886,6 +890,8 @@ function setUpForms() {
     previousCash: getDecimalValue(form, 'previousCash', { label: 'Stan kasetki' }),
     countedCash: getDecimalValue(form, 'countedCash', { label: 'Przeliczona kasetka' }),
     cashVerifiedBy: getFormValue(form, 'cashVerifiedBy'),
+    cashPayouts: getDecimalValue(form, 'cashPayouts', { label: 'Wypłaty z kasetki' }),
+    cashTaken: getDecimalValue(form, 'cashTaken', { label: 'Kwota zabrana' }),
   }));
 
   addRecordHandler('workerForm', (_data, form, event) => {
@@ -995,7 +1001,14 @@ function setUpForms() {
     channel: getFormValue(form, 'channel'),
     payment: getFormValue(form, 'payment'),
     amount: getDecimalValue(form, 'amount', { required: true, label: 'Kwota sprzedaży' }),
+    count: getDecimalValue(form, 'count', { maxFractionDigits: 0, label: 'Liczba zamówień' }) ?? 0,
   }), 'sales');
+
+  setUpSheetSections({
+    card: () => currentCard,
+    save: () => saveCurrentCard(),
+    alert: (title, message) => showSyncAlert(title, message),
+  });
 
   addRecordHandler('ownerCashForm', (_data, form) => ({
     id: makeId(),

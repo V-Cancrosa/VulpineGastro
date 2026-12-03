@@ -1,21 +1,28 @@
+import { validateSheetFields } from '../public/sheet-model.js';
+
 export const LOCATIONS = [
-  { id: 'location-1', name: 'Punkt 1' },
-  { id: 'location-2', name: 'Punkt 2' },
+  { id: 'location-1', name: 'Piątkowo' },
+  { id: 'location-2', name: 'Rataje' },
   { id: 'location-3', name: 'Punkt 3' },
   { id: 'location-4', name: 'Punkt 4' },
 ];
 
 export const ROLES = ['kucharz', 'pomoc', 'kierowca'];
 
+// Kolejność jak w arkuszu (Default = na miejscu / wynos). Uber i Strona WWW zostają dla zgodności.
 export const SALES_CHANNELS = [
   'Na miejscu / wynos',
-  'Uber',
+  'E-Restaurant',
+  'Pyszne',
+  'Glovo',
   'Bolt',
   'Wolt',
+  'Uber',
   'Strona WWW',
 ];
 
-export const PAYMENT_METHODS = ['Gotówka', 'Karta'];
+// „Zapłacone” = opłacone online przez platformę.
+export const PAYMENT_METHODS = ['Gotówka', 'Karta', 'Zapłacone'];
 
 export const PURCHASE_VENDORS = [
   'Makro',
@@ -171,6 +178,9 @@ export function validateCard(card, locationId, workDate) {
   for (const entry of card.ownerCash) {
     if (!entry || !isNonNegativeAmount(Number(entry.amount))) return 'Kwota gotówki od szefów musi być nieujemna.';
   }
+
+  const sheetError = validateSheetFields(card);
+  if (sheetError) return sheetError;
 
   for (const amount of [card.previousCash, card.countedCash]) {
     if (amount !== null && amount !== undefined && amount !== '' && !isNonNegativeAmount(Number(amount))) {
