@@ -1,5 +1,5 @@
-const CACHE_NAME = 'vulpine-pizza-shell-v1';
-const APP_SHELL = ['/', '/index.html', '/style.css', '/app.js', '/manifest.webmanifest'];
+const CACHE_NAME = 'vulpine-pizza-shell-v7';
+const APP_SHELL = ['/', '/index.html', '/style.css', '/app.js', '/format.js', '/manifest.webmanifest', '/favicon.svg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL)));
