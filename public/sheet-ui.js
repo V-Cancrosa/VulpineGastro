@@ -243,6 +243,28 @@ function renderSalesTable(card) {
 // ---------- Spis stanów i zamówienia ----------
 let selectedVendor = ORDER_VENDORS[0];
 
+// Dane dostawców do zamówień telefonicznych / faksem (podane przez V_Cancrosa 2026-12-08).
+const VENDOR_CONTACTS = {
+  Opakowania: {
+    name: 'Lema-Bis P.h.u. Leszek Adamek',
+    address: 'ul. Starowiejska 5/22, 61-664 Poznań',
+    phone: '61 820 77 25',
+    fax: '61 820 77 25',
+    hours: 'pn–pt 8:00–16:00, sob. i niedz. nieczynne',
+  },
+};
+
+function vendorContact(vendor) {
+  const contact = VENDOR_CONTACTS[vendor];
+  if (!contact) return null;
+  const box = el('div', 'vendor-contact');
+  box.append(el('strong', '', contact.name), el('span', '', contact.address));
+  const phone = el('a', '', `tel. ${contact.phone}`);
+  phone.href = `tel:${contact.phone.replace(/\s/g, '')}`;
+  box.append(phone, el('span', '', `faks ${contact.fax}`), el('span', '', contact.hours));
+  return box;
+}
+
 function renderOrders(card) {
   const box = document.querySelector('#ordersPanelBody');
   if (!box) return;
@@ -263,6 +285,8 @@ function renderOrders(card) {
     tabs.append(tab);
   }
   box.append(tabs);
+  const contact = vendorContact(selectedVendor);
+  if (contact) box.append(contact);
 
   const counts = card.stockCounts ?? {};
   const { wrapper, body } = table(['Artykuł', 'Stan MAX', 'Aktualny stan', 'Zamówić']);
@@ -301,6 +325,21 @@ function renderOrders(card) {
     const list = el('ul', 'sheet-order-list');
     for (const item of toOrder) list.append(el('li', '', `${item.name.replace('|', ' ·')}: ${item.toOrder}`));
     box.append(list);
+    // Gotowy tekst zamówienia do wklejenia (SMS, e-mail, wydruk na faks) albo do podyktowania.
+    const copy = el('button', 'button secondary', 'Kopiuj treść zamówienia');
+    copy.type = 'button';
+    copy.addEventListener('click', async () => {
+      const [year, month, day] = card.workDate.split('-');
+      const text = [`Zamówienie StarPizza — ${context.locationName?.(card.locationId) ?? card.locationId}, ${day}.${month}.${year}`,
+        ...toOrder.map((item) => `- ${item.name.replace('|', ' ·')}: ${item.toOrder}`)].join('\n');
+      try {
+        await navigator.clipboard.writeText(text);
+        copy.textContent = 'Skopiowano';
+      } catch {
+        window.prompt('Skopiuj treść zamówienia:', text);
+      }
+    });
+    box.append(copy);
   }
 }
 

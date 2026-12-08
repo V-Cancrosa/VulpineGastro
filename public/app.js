@@ -9,6 +9,7 @@ import {
 } from './format.js';
 import { renderSheetSections, setUpSheetSections } from './sheet-ui.js';
 import { currentWorkDate, renderSheetGrid, setUpSheetGrid } from './sheet-grid.js';
+import { refreshIssueDock, renderDayCard, setUpDayCard } from './day-card.js';
 import { payrollByPoint, printPayroll } from './print-payroll.js';
 import { applyUserRole, setUpAccounts, setUpSessionControls, showLogin, showPasswordChange } from './accounts-ui.js';
 import { doughSummary, driverBalance, mileage, orderList, virtualCash } from './sheet-model.js';
@@ -528,6 +529,30 @@ async function resolveConflict(useLocal) {
   await updateSyncStatus();
 }
 
+function isOfficeUser() {
+  return ['menadzer', 'szef', 'serwis'].includes(serverConfig.user?.role);
+}
+
+// Ponowne otwarcie dnia: action = 'reopen' (biuro), 'reopen-request' (punkt), 'reopen-reject' (biuro).
+async function reopenCard(locationId, workDate, action, reason = '') {
+  const response = await fetch(`/api/cards/${encodeURIComponent(locationId)}/${workDate}/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ reason }),
+  });
+  const result = await responseJson(response);
+  if (!response.ok) throw new Error(result.error || `Błąd serwera (${response.status}).`);
+  if (currentCard?.id === result.id) {
+    currentCard = { ...result.card, id: result.id, serverVersion: result.version, syncState: 'synced' };
+    currentOutbox = null;
+    await dbPutMany({ cards: currentCard });
+    await dbDelete('outbox', currentCard.id);
+    renderAll();
+    await updateSyncStatus();
+  }
+  return result;
+}
+
 async function loadCurrentCard() {
   const locationId = selectedLocation();
   const workDate = selectedWorkDate();
@@ -833,6 +858,7 @@ function renderAll() {
   renderWorkers();
   renderSheetSections(currentCard);
   renderSheetGrid(currentCard);
+  renderDayCard(currentCard);
   renderRecords('fuelList', currentCard.fuel,
     (item) => `${currentCard.workers.find((worker) => worker.id === item.workerId)?.name ?? 'Kierowca'} · ${fuelAmounts(item)} · razem ${money(item.amount)}`,
     (item) => `${fuelLiters(item) ? `${fuelLiters(item)} · ` : ''}Faktura: ${item.invoiceNumber || 'brak numeru'}`,
@@ -1046,12 +1072,25 @@ function setUpForms() {
 
   setUpSheetSections({
     card: () => currentCard,
+    locationName,
     save: () => saveCurrentCard(),
     alert: (title, message) => showSyncAlert(title, message, true),
   });
 
   setUpSheetGrid({
     card: () => currentCard,
+    save: () => saveCurrentCard(),
+    alert: (title, message) => showSyncAlert(title, message, true),
+    employees: () => serverConfig.employees,
+    vehicles: () => serverConfig.vehicles,
+    locationName,
+    scheduleFor: (employeeId) => getPointSchedule(employeeId),
+  });
+
+  setUpDayCard({
+    card: () => currentCard,
+    isOffice: isOfficeUser,
+    reopen: (action, reason) => reopenCard(currentCard.locationId, currentCard.workDate, action, reason),
     save: () => saveCurrentCard(),
     alert: (title, message) => showSyncAlert(title, message, true),
     employees: () => serverConfig.employees,
@@ -1600,10 +1639,44 @@ async function refreshManager() {
     managerSchedules = scheduleResult;
     managerNotifications = notificationsResult;
     renderManager();
+    await refreshReopenRequests();
     setNotice(`Pobrano ${managerCards.length} kart · ${start} — ${end}`);
   } catch (error) {
     setNotice(`${error.message} Menadżer wymaga połączenia z serwerem.`, true);
   }
+}
+
+async function refreshReopenRequests() {
+  const box = document.querySelector('#reopenRequests');
+  if (!box) return;
+  const response = await fetch('/api/reopen-requests');
+  const requests = response.ok ? await responseJson(response) : [];
+  box.classList.toggle('hidden', !requests.length);
+  const list = el('div', 'reopen-list');
+  for (const request of requests) {
+    const row = el('div', 'reopen-item');
+    const text = el('div', 'reopen-text');
+    text.append(el('strong', '', `${locationName(request.locationId)} · ${request.workDate}`),
+      el('span', '', `${request.requestedBy}, ${new Date(request.requestedAt).toLocaleString('pl-PL', { hourCycle: 'h23' })}: ${request.reason}`));
+    const actions = el('div', 'reopen-actions');
+    for (const [action, label, className] of [['reopen', 'Otwórz dzień', 'button primary'], ['reopen-reject', 'Odrzuć', 'button secondary']]) {
+      const control = el('button', className, label);
+      control.type = 'button';
+      control.addEventListener('click', async () => {
+        try {
+          await reopenCard(request.locationId, request.workDate, action);
+          setNotice(action === 'reopen' ? `Otwarto ponownie: ${locationName(request.locationId)} ${request.workDate}.` : 'Prośba odrzucona.');
+          await refreshManager();
+        } catch (error) {
+          setNotice(error.message, true);
+        }
+      });
+      actions.append(control);
+    }
+    row.append(text, actions);
+    list.append(row);
+  }
+  box.replaceChildren(el('h3', '', `Prośby o ponowne otwarcie dnia (${requests.length})`), list);
 }
 
 async function recordPayout(worker) {
@@ -1702,6 +1775,7 @@ function setView(view) {
   for (const tab of document.querySelectorAll('.tab')) tab.classList.toggle('active', tab.dataset.tab === view);
   document.querySelector('#pointView').classList.toggle('hidden', view !== 'point');
   document.querySelector('#managerView').classList.toggle('hidden', view !== 'manager');
+  refreshIssueDock(currentCard);
   if (view === 'manager') {
     void refreshManager();
     void accounts.refresh();

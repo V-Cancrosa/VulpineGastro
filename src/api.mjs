@@ -603,11 +603,74 @@ export function createApi({
       return json(200, parseCardRow(row));
     }
 
+    // Ponowne otwarcie zamkniętego dnia: biuro otwiera od razu, punkt wysyła prośbę do akceptacji.
+    const reopenPath = pathname.match(/^\/api\/cards\/([^/]+)\/(\d{4}-\d{2}-\d{2})\/(reopen|reopen-request|reopen-reject)$/);
+    if (reopenPath && method === 'POST') {
+      const locationId = decodeURIComponent(reopenPath[1]);
+      const workDate = reopenPath[2];
+      const action = reopenPath[3];
+      requireLocation(user, locationId);
+      if (action !== 'reopen-request') requireOffice(user);
+      const body = await readJsonObject(request).catch(() => ({}));
+      const row = await db.get(`SELECT ${CARD_COLUMNS} FROM cards WHERE location_id = ? AND work_date = ?`, locationId, workDate);
+      if (!row) throw new HttpError(404, 'Nie znaleziono Karty Dnia.');
+      const record = parseCardRow(row);
+      const card = record.card;
+      if (card.status !== 'closed') throw new HttpError(409, 'Ta karta jest już otwarta.');
+      const now = new Date().toISOString();
+      const who = user.label || user.email;
+      if (action === 'reopen-request') {
+        const reason = typeof body.reason === 'string' ? body.reason.trim().slice(0, 300) : '';
+        if (!reason) throw new HttpError(400, 'Napisz, dlaczego dzień trzeba otworzyć ponownie.');
+        card.reopenRequest = { requestedAt: now, requestedBy: who, reason };
+      } else if (action === 'reopen-reject') {
+        if (!card.reopenRequest) throw new HttpError(409, 'Brak prośby o ponowne otwarcie.');
+        card.reopenHistory = [...(card.reopenHistory ?? []), { ...card.reopenRequest, decidedAt: now, decidedBy: who, accepted: false }];
+        delete card.reopenRequest;
+      } else {
+        card.reopenHistory = [...(card.reopenHistory ?? []), {
+          ...(card.reopenRequest ?? { requestedAt: now, requestedBy: who, reason: typeof body.reason === 'string' ? body.reason.trim().slice(0, 300) : '' }),
+          decidedAt: now, decidedBy: who, accepted: true, closedAt: card.closedAt,
+        }];
+        delete card.reopenRequest;
+        card.status = 'open';
+        card.closedAt = null;
+      }
+      const version = record.version + 1;
+      const payload = JSON.stringify(card);
+      const [result] = await db.batch([
+        [`UPDATE cards SET version = ?, updated_at = ?, payload = ? WHERE location_id = ? AND work_date = ? AND version = ?`,
+          [version, now, payload, locationId, workDate, record.version]],
+        [`INSERT INTO card_events (location_id, work_date, version, occurred_at, payload)
+          SELECT location_id, work_date, version, updated_at, payload FROM cards
+          WHERE location_id = ? AND work_date = ? AND version = ? AND updated_at = ?`,
+        [locationId, workDate, version, now]],
+      ]);
+      if (!result.changes) throw new HttpError(409, 'Karta zmieniła się w międzyczasie — odśwież i spróbuj ponownie.');
+      broadcast('card-updated', { id: record.id, locationId, workDate, version, updatedAt: now });
+      return json(200, { id: record.id, locationId, workDate, version, updatedAt: now, card });
+    }
+
+    if (pathname === '/api/reopen-requests' && method === 'GET') {
+      requireOffice(user);
+      const rows = await db.all(`SELECT ${CARD_COLUMNS} FROM cards WHERE json_extract(payload, '$.reopenRequest') IS NOT NULL ORDER BY work_date, location_id`);
+      return json(200, rows.map(parseCardRow).map((record) => ({
+        locationId: record.locationId, workDate: record.workDate, ...record.card.reopenRequest,
+      })));
+    }
+
     if (cardPath && method === 'PUT') {
       const locationId = decodeURIComponent(cardPath[1]);
       requireLocation(user, locationId);
       const workDate = cardPath[2];
       const body = await readJsonObject(request);
+      if (user.role === 'punkt') {
+        // Zamkniętej karty punkt nie zmienia — tylko przez prośbę o ponowne otwarcie.
+        const existing = await db.get('SELECT payload FROM cards WHERE location_id = ? AND work_date = ?', locationId, workDate);
+        if (existing && JSON.parse(existing.payload).status === 'closed') {
+          throw new HttpError(409, 'Ten dzień jest zamknięty. Poproś biuro o ponowne otwarcie.');
+        }
+      }
       if (!Number.isInteger(body.expectedVersion) || body.expectedVersion < 0) {
         throw new HttpError(400, 'Brak prawidłowej wersji bazowej karty.');
       }

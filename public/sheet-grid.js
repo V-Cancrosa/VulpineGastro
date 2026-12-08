@@ -11,9 +11,9 @@ const SLOTS = [
   ['pomoc', 'Pomoc', 2],
   ['kierowca', 'Kierowca', 8],
 ];
-const SIZES = [['small', 'Małe'], ['medium', 'Średnie'], ['large', 'Duże']];
-const PAYMENTS = ['Gotówka', 'Karta', 'Zapłacone'];
-const SALES_ROWS = [
+export const SIZES = [['small', 'Małe'], ['medium', 'Średnie'], ['large', 'Duże']];
+export const PAYMENTS = ['Gotówka', 'Karta', 'Zapłacone'];
+export const SALES_ROWS = [
   ['Na miejscu / wynos', 'Default'],
   ['E-Restaurant', 'E-Restaurant'],
   ['Pyszne', 'Pyszne'],
@@ -23,7 +23,7 @@ const SALES_ROWS = [
   ['Uber', 'Uber'],
   ['Strona WWW', 'Strona WWW'],
 ];
-const PURCHASE_CELLS = [
+export const PURCHASE_CELLS = [
   ['Kartony', 'Kartony'],
   ['Gastromax', 'Pulpy · Gastromax'],
   ['Ali-Baba', 'Pulpy · Ali-Baba'],
@@ -118,7 +118,7 @@ function hours(worker) {
   return (end - start) / 3_600_000;
 }
 
-function parseAmount(raw, label, decimals = 2) {
+export function parseAmount(raw, label, decimals = 2) {
   const text = String(raw ?? '').replace(/\s*zł\s*$/i, '').trim();
   if (!text) return null;
   const parsed = parseLocalizedDecimal(text, decimals);
@@ -128,7 +128,7 @@ function parseAmount(raw, label, decimals = 2) {
   return parsed;
 }
 
-function showNumber(value, decimals = 2) {
+export function showNumber(value, decimals = 2) {
   if (blank(value)) return '';
   return formatNumber(value, decimals, decimals > 0);
 }
@@ -351,7 +351,7 @@ function setWorkerNumber(card, slot, key, raw, label, decimals = 2) {
   return true;
 }
 
-function fuelSplit(card, workerId) {
+export function fuelSplit(card, workerId) {
   const entries = card.fuel.filter((item) => item.workerId === workerId);
   const petrol = entries.reduce((sum, item) => sum + (item.fuelType === 'lpg' ? 0
     : item.fuelType === 'both' ? num(item.petrolAmount) : num(item.amount)), 0);
@@ -383,7 +383,7 @@ function setFuel(card, slot, fuelType, raw) {
   return true;
 }
 
-function purchaseSum(card, vendor) {
+export function purchaseSum(card, vendor) {
   const entries = card.purchases.filter((item) => item.vendor === vendor);
   return {
     total: round2(entries.reduce((sum, item) => sum + num(item.amount), 0)),
@@ -391,7 +391,7 @@ function purchaseSum(card, vendor) {
   };
 }
 
-function setPurchase(card, vendor, raw) {
+export function setPurchase(card, vendor, raw) {
   const amount = parseAmount(raw, `Zakupy ${vendor}`);
   card.purchases = card.purchases.filter((item) => !(item.vendor === vendor && item.source === GRID_SOURCE));
   if (amount) {
@@ -409,7 +409,7 @@ function setPurchase(card, vendor, raw) {
   return true;
 }
 
-function salesCell(card, channel, payment) {
+export function salesCell(card, channel, payment) {
   const entries = card.sales.filter((sale) => sale.channel === channel && sale.payment === payment);
   if (!entries.length) return { amount: null, count: null };
   return {
@@ -418,7 +418,7 @@ function salesCell(card, channel, payment) {
   };
 }
 
-function setSales(card, channel, payment, key, raw) {
+export function setSales(card, channel, payment, key, raw) {
   const current = salesCell(card, channel, payment);
   const value = parseAmount(raw, key === 'amount' ? `Utarg ${channel} (${payment})` : `Ilość ${channel} (${payment})`, key === 'amount' ? 2 : 0);
   const next = { ...current, [key]: value };
@@ -429,7 +429,7 @@ function setSales(card, channel, payment, key, raw) {
   return true;
 }
 
-function setDough(card, index, size, raw) {
+export function setDough(card, index, size, raw) {
   const value = parseAmount(raw, `Wsad ${index + 1}`, 0) ?? 0;
   if (index < card.doughBatches.length) {
     card.doughBatches[index][size] = value;
@@ -447,7 +447,7 @@ function setDough(card, index, size, raw) {
   return true;
 }
 
-function setDoughStock(card, part, size, raw, label) {
+export function setDoughStock(card, part, size, raw, label) {
   const value = parseAmount(raw, label, 0);
   const stock = structuredClone(card.doughStock ?? { start: {}, staff: {}, end: {} });
   stock[part] = { ...(stock[part] ?? {}), [size]: value };
@@ -455,12 +455,12 @@ function setDoughStock(card, part, size, raw, label) {
   return true;
 }
 
-function setField(card, key, raw, label) {
+export function setField(card, key, raw, label) {
   card[key] = parseAmount(raw, label);
   return true;
 }
 
-function setLedger(card, workerId, key, raw, label) {
+export function setLedger(card, workerId, key, raw, label) {
   const worker = workerById(card, workerId);
   const value = parseAmount(raw, label);
   if (key === 'advance') worker.advance = value;
