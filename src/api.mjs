@@ -87,7 +87,7 @@ function hashCardRecords(records) {
 
 function employeeKey(employee) {
   return employee.employeeId?.trim()
-    || `${employee.role}:${employee.name.trim().toLocaleLowerCase('pl-PL')}`;
+    || employee.name.trim().toLocaleLowerCase('pl-PL');
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

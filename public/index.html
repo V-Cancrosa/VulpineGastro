@@ -366,7 +366,7 @@
           <article class="panel wide payout-print-panel">
             <div class="section-title">
               <span class="step">W</span>
-              <div><h3>Wypłaty punktu — wydruki</h3><p>Lista zbiorcza i kwitki pracowników tego punktu za wybrany tydzień. „POS 80 mm” drukuje na drukarce paragonów punktu.</p></div>
+              <div><h3>Kwitki wypłat punktu</h3><p>Kwitki pracowników tego punktu za wybrany tydzień, wielkości wizytówki. Wypłaca kucharz z poniedziałku (albo wskazana przez niego pomoc).</p></div>
             </div>
             <div class="selectors">
               <label>Tydzień od (poniedziałek)
@@ -374,10 +374,8 @@
               </label>
             </div>
             <div class="print-buttons">
-              <button type="button" class="button primary" data-point-print="list:pos">Lista zbiorcza · POS 80 mm</button>
-              <button type="button" class="button primary" data-point-print="slips:pos">Kwitki pracowników · POS 80 mm</button>
-              <button type="button" class="button secondary" data-point-print="list:a4">Lista zbiorcza · A4</button>
-              <button type="button" class="button secondary" data-point-print="slips:a4">Kwitki pracowników · A4</button>
+              <button type="button" class="button primary" data-point-print="slips:a4">Kwitki · A4 (12 na stronę do wycięcia)</button>
+              <button type="button" class="button secondary" data-point-print="slips:pos">Kwitki · POS 80 mm</button>
             </div>
             <p id="pointPayoutInfo" class="sheet-note"></p>
           </article>
@@ -412,9 +410,9 @@
           </div>
         </div>
         <div class="manager-actions">
-          <button class="button primary" type="button" data-manager-print="list:a4">Lista zbiorcza A4</button>
-          <button class="button secondary" type="button" data-manager-print="slips:a4">Kwitki A4</button>
-          <button class="button secondary" type="button" data-manager-print="list:pos">Lista POS 80 mm</button>
+          <button class="button primary" type="button" data-manager-print="list:a4">Listy zbiorcze punktów A4</button>
+          <button class="button secondary" type="button" data-manager-print="slips:a4">Kwitki A4 (12/str.)</button>
+          <button class="button secondary" type="button" data-manager-print="list:pos">Listy POS 80 mm</button>
           <button class="button secondary" type="button" data-manager-print="slips:pos">Kwitki POS 80 mm</button>
           <button id="exportButton" class="button secondary" type="button">Eksport do Excela (CSV)</button>
           <label class="manager-name">Menadżer

@@ -80,7 +80,7 @@ export function buildWeeklyReport(cards) {
   for (const card of cards) {
     for (const worker of card.workers ?? []) {
       const key = worker.employeeId?.trim()
-        || `${worker.role}:${worker.name.trim().toLocaleLowerCase('pl-PL')}`;
+        || worker.name.trim().toLocaleLowerCase('pl-PL');
       const pay = dailyPay(worker, card);
       const row = workers.get(key) ?? {
         employeeId: worker.employeeId || '',

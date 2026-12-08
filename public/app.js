@@ -9,7 +9,7 @@ import {
 } from './format.js';
 import { renderSheetSections, setUpSheetSections } from './sheet-ui.js';
 import { currentWorkDate, renderSheetGrid, setUpSheetGrid } from './sheet-grid.js';
-import { payrollRows, printPayroll } from './print-payroll.js';
+import { payrollByPoint, printPayroll } from './print-payroll.js';
 import { applyUserRole, setUpAccounts, setUpSessionControls, showLogin, showPasswordChange } from './accounts-ui.js';
 import { doughSummary, driverBalance, mileage, orderList, virtualCash } from './sheet-model.js';
 
@@ -1123,7 +1123,7 @@ async function closeCurrentDay() {
 
 function runPayrollPrint(kind, format, cards, info) {
   try {
-    printPayroll(kind, format, payrollRows(cards, payFor), { ...info, locationName });
+    printPayroll(kind, format, payrollByPoint(cards, payFor, serverConfig.locations), info);
   } catch (error) {
     setNotice(error.message, true);
     showSyncAlert('Nie można wydrukować', error.message, true);
@@ -1175,8 +1175,10 @@ function buildWeeklyRows(cards) {
   const rows = new Map();
   for (const card of cards) {
     for (const worker of card.workers || []) {
-      const key = worker.employeeId?.trim() || `${worker.role}:${worker.name.trim().toLocaleLowerCase('pl-PL')}`;
+      const key = worker.employeeId?.trim() || worker.name.trim().toLocaleLowerCase('pl-PL');
       const row = rows.get(key) || { name: worker.name, role: worker.role, days: new Map(), hours: 0, amount: 0 };
+      // Ta sama osoba może w tygodniu pracować na różnych stanowiskach (np. kierowca jako pomoc).
+      if (!row.role.split(' / ').includes(worker.role)) row.role = `${row.role} / ${worker.role}`;
       const pay = payFor(worker, card);
       const day = row.days.get(card.workDate);
       row.days.set(card.workDate, day
@@ -1196,7 +1198,7 @@ function buildWeeklyRows(cards) {
 
 function reportEmployeeKey(worker) {
   return worker.employeeId?.trim()
-    || `${worker.role}:${worker.name.trim().toLocaleLowerCase('pl-PL')}`;
+    || worker.name.trim().toLocaleLowerCase('pl-PL');
 }
 
 function appendCell(row, value, className = '', tagName = 'td') {

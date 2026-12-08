@@ -1,10 +1,13 @@
-// Wydruki wypłat: lista zbiorcza i kwitki pracowników, na A4 albo na rolce POS 80 mm.
-// Drukuje przez okno drukowania przeglądarki, więc działa z każdą drukarką zainstalowaną
-// w systemie (także z termiczną drukarką paragonów na punkcie), bez dodatkowych sterowników.
+// Wydruki wypłat, osobno dla każdego punktu:
+// - lista zbiorcza (biuro): każdy wiersz = dzień pracy osoby, obok krótka lista „imię – wypłata”,
+//   sortowane od najwyższej wypłaty; A4 poziomo albo rolka POS 80 mm;
+// - kwitki (punkt i biuro): karteczki wielkości wizytówki, 12 na A4 do wycięcia, albo osobno na rolce POS.
+// Drukuje przez okno drukowania przeglądarki, czyli przez sterownik drukarki zainstalowany w systemie.
 import { formatMoney as money, formatNumber } from './format.js';
 
 const ROLE_LABELS = { kucharz: 'Kucharz', pomoc: 'Pomoc kuchenna', kierowca: 'Kierowca' };
-const COMPANY = 'StarPizza';
+const ROLE_SHORT = { kucharz: 'Kuch.', pomoc: 'Pomoc', kierowca: 'Kier.' };
+const SLIPS_PER_A4 = 12;
 
 function el(tag, className = '', text = '') {
   const node = document.createElement(tag);
@@ -22,8 +25,18 @@ function shortDate(date) {
   return `${day}.${month}.${year}`;
 }
 
+function addDays(date, days) {
+  const value = new Date(`${date}T12:00:00Z`);
+  value.setUTCDate(value.getUTCDate() + days);
+  return value.toISOString().slice(0, 10);
+}
+
+function dayMonth(date) {
+  return shortDate(date).slice(0, 5);
+}
+
 function weekday(date) {
-  return new Date(`${date}T12:00:00`).toLocaleDateString('pl-PL', { weekday: 'short' });
+  return new Date(`${date}T12:00:00`).toLocaleDateString('pl-PL', { weekday: 'short' }).replace('.', '');
 }
 
 function timeOf(value) {
@@ -34,13 +47,19 @@ function timeOf(value) {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 }
 
+function roleLabel(role) {
+  return ROLE_LABELS[role] ?? role;
+}
+
+// Osoba = pracownik z katalogu albo to samo imię i nazwisko — także gdy w tygodniu zmienia stanowisko.
 export function employeeKey(worker) {
-  return worker.employeeId?.trim() || `${worker.role}:${worker.name.trim().toLocaleLowerCase('pl-PL')}`;
+  return worker.employeeId?.trim() || worker.name.trim().toLocaleLowerCase('pl-PL');
 }
 
 /**
- * Zestawienie tygodnia z kart: jeden wiersz na pracownika, z listą dni (punkt, godziny, stawka, kwota)
- * oraz zaliczkami pobranymi w tygodniu. payFor to ta sama funkcja stawek co w rozliczeniu menadżera.
+ * Zestawienie tygodnia z kart: jeden wiersz na osobę z listą dni (punkt, stanowisko, godziny, stawka,
+ * kwota, zaliczka). payFor to ta sama funkcja stawek co w rozliczeniu menadżera.
+ * Wynik posortowany od najwyższej kwoty do wypłaty.
  */
 export function payrollRows(cards, payFor) {
   const rows = new Map();
@@ -48,40 +67,44 @@ export function payrollRows(cards, payFor) {
     for (const worker of card.workers ?? []) {
       const key = employeeKey(worker);
       const pay = payFor(worker, card);
-      const row = rows.get(key) ?? { key, name: worker.name, role: worker.role, days: [], hours: 0, amount: 0, advances: 0 };
+      const row = rows.get(key) ?? { key, name: worker.name, roles: [], days: [], hours: 0, amount: 0, advances: 0 };
+      if (!row.roles.includes(worker.role)) row.roles.push(worker.role);
+      const advance = Number(worker.advance || 0);
       row.days.push({
         date: card.workDate,
         locationId: card.locationId,
+        role: worker.role,
         from: timeOf(worker.checkIn),
         to: timeOf(worker.checkOut),
         hours: round2(pay.hours),
         rate: pay.rate,
         amount: round2(pay.amount),
-        trips: worker.role === 'kierowca' ? Number(worker.trips || 0) : null,
-        advance: Number(worker.advance || 0),
+        advance,
+        toPay: round2(pay.amount - advance),
       });
       row.hours = round2(row.hours + pay.hours);
       row.amount = round2(row.amount + pay.amount);
-      row.advances = round2(row.advances + Number(worker.advance || 0));
+      row.advances = round2(row.advances + advance);
       rows.set(key, row);
     }
   }
   for (const row of rows.values()) {
-    row.days.sort((a, b) => a.date.localeCompare(b.date) || a.locationId.localeCompare(b.locationId));
+    row.days.sort((a, b) => a.date.localeCompare(b.date));
     row.toPay = round2(row.amount - row.advances);
+    row.role = row.roles.join(' / ');
   }
-  return [...rows.values()].sort((a, b) => a.name.localeCompare(b.name, 'pl'));
+  return [...rows.values()].sort((a, b) => b.toPay - a.toPay || a.name.localeCompare(b.name, 'pl'));
 }
 
-function headerBlock(title, info) {
-  const box = el('header', 'pp-header');
-  box.append(el('div', 'pp-company', COMPANY), el('h1', 'pp-title', title));
-  for (const line of info.filter(Boolean)) box.append(el('div', 'pp-info', line));
-  return box;
+/** Karty pogrupowane po punktach, w kolejności listy punktów. */
+export function payrollByPoint(cards, payFor, locations) {
+  return locations
+    .map((location) => ({ location, rows: payrollRows(cards.filter((card) => card.locationId === location.id), payFor) }))
+    .filter((group) => group.rows.length);
 }
 
 function weekLabel(info) {
-  return `Tydzień: ${shortDate(info.weekStart)} – ${shortDate(info.weekEnd)}`;
+  return `${shortDate(info.weekStart)} – ${shortDate(info.weekEnd)}`;
 }
 
 function approvalLabel(info) {
@@ -92,12 +115,8 @@ function approvalLabel(info) {
     : `Zatwierdzono ${when}, ale dane się zmieniły — wydruk kontrolny`;
 }
 
-function footer(format) {
-  const box = el('footer', 'pp-footer');
-  box.append(el('div', 'pp-printed', `Wydrukowano: ${new Date().toLocaleString('pl-PL', { hourCycle: 'h23' })}`));
-  if (format === 'a4') box.append(el('div', 'pp-sign', 'Podpis menadżera: ...........................................'));
-  else box.append(el('div', 'pp-sign', 'Podpis: ..............................'));
-  return box;
+function printedAt() {
+  return `Wydrukowano: ${new Date().toLocaleString('pl-PL', { hourCycle: 'h23' })}`;
 }
 
 function table(headers, className = '') {
@@ -117,102 +136,150 @@ function addRow(section, cells, className = '') {
   return row;
 }
 
-function payoutText(info, row) {
-  const payout = info.payouts?.find((item) => (item.employeeKey ?? item.employee_key) === row.key);
-  if (!payout) return '';
-  const method = payout.paymentMethod ?? payout.payment_method;
-  const paidAt = payout.paidAt ?? payout.paid_at;
-  return `Wypłacono ${money(payout.amount)} (${method === 'gotowka' ? 'gotówka' : 'przelew'}) ${new Date(paidAt).toLocaleDateString('pl-PL')}`;
+function sum(rows, key) {
+  return round2(rows.reduce((total, row) => total + row[key], 0));
 }
 
-function buildList(rows, info, format) {
+// ---------- lista zbiorcza punktu ----------
+function listA4(group, info) {
   const page = el('section', 'pp-doc pp-list');
-  page.append(headerBlock('Lista zbiorcza wypłat', [weekLabel(info), info.scope, approvalLabel(info)]));
-  const totals = { hours: 0, amount: 0, advances: 0, toPay: 0 };
-  if (format === 'a4') {
-    const tableEl = table(['Lp.', 'Imię i nazwisko', 'Rola', 'Dni', 'Godziny', 'Zarobek', 'Zaliczki', 'Do wypłaty', 'Podpis']);
-    rows.forEach((row, index) => {
-      addRow(tableEl.tBodies[0], [String(index + 1), row.name, ROLE_LABELS[row.role] ?? row.role, String(row.days.length),
-        `${formatNumber(row.hours)} h`, money(row.amount), row.advances ? money(row.advances) : '—', money(row.toPay), '']);
+  const header = el('header', 'pp-header');
+  header.append(el('h1', 'pp-title', `Lista zbiorcza wypłat — ${group.location.name}`),
+    el('div', 'pp-info', `Tydzień ${weekLabel(info)} · ${approvalLabel(info)}`));
+  page.append(header);
+
+  const layout = el('div', 'pp-list-layout');
+  const detail = table(['Lp.', 'Imię i nazwisko', 'Rola', 'Dzień', 'Godziny', 'Zarobek', 'Zaliczki', 'Do wypłaty'], 'pp-list-days');
+  let number = 0;
+  group.rows.forEach((row, rowIndex) => {
+    row.days.forEach((day, dayIndex) => {
+      number += 1;
+      const tr = addRow(detail.tBodies[0], [String(number), dayIndex === 0 ? row.name : '', roleLabel(day.role),
+        `${weekday(day.date)} ${dayMonth(day.date)}`, `${formatNumber(day.hours)} h`, money(day.amount),
+        day.advance ? money(day.advance) : '', money(day.toPay)]);
+      if (dayIndex === 0 && rowIndex > 0) tr.classList.add('pp-person-start');
     });
-    for (const row of rows) for (const key of Object.keys(totals)) totals[key] += row[key];
-    addRow(tableEl.tFoot, ['', 'Razem', `${rows.length} os.`, '', `${formatNumber(totals.hours)} h`, money(totals.amount),
-      money(totals.advances), money(totals.toPay), ''], 'pp-total');
-    page.append(tableEl);
-  } else {
-    for (const row of rows) {
-      const item = el('div', 'pp-pos-item');
-      item.append(el('div', 'pp-pos-name', `${row.name} · ${ROLE_LABELS[row.role] ?? row.role}`));
-      const line = el('div', 'pp-pos-line');
-      line.append(el('span', '', `${row.days.length} dni · ${formatNumber(row.hours)} h`), el('span', '', money(row.amount)));
+  });
+  addRow(detail.tFoot, ['', 'Razem', '', '', `${formatNumber(sum(group.rows, 'hours'))} h`, money(sum(group.rows, 'amount')),
+    money(sum(group.rows, 'advances')), money(sum(group.rows, 'toPay'))], 'pp-total');
+
+  const short = table(['Imię i nazwisko', 'Wypłata'], 'pp-list-short');
+  for (const row of group.rows) addRow(short.tBodies[0], [row.name, money(row.toPay)]);
+  addRow(short.tFoot, ['Razem', money(sum(group.rows, 'toPay'))], 'pp-total');
+
+  layout.append(detail, short);
+  page.append(layout, el('div', 'pp-printed', printedAt()));
+  return page;
+}
+
+function listPos(group, info) {
+  const page = el('section', 'pp-doc pp-list');
+  const header = el('header', 'pp-header');
+  header.append(el('h1', 'pp-title', `Lista zbiorcza — ${group.location.name}`),
+    el('div', 'pp-info', `Tydzień ${weekLabel(info)}`), el('div', 'pp-info', approvalLabel(info)));
+  page.append(header);
+  for (const row of group.rows) {
+    const item = el('div', 'pp-pos-item');
+    const title = el('div', 'pp-pos-line pp-pos-name');
+    title.append(el('span', '', row.name), el('span', '', money(row.toPay)));
+    item.append(title);
+    for (const day of row.days) {
+      const line = el('div', 'pp-pos-line pp-pos-day');
+      line.append(el('span', '', `${weekday(day.date)} ${dayMonth(day.date)} ${ROLE_SHORT[day.role] ?? ''} ${formatNumber(day.hours)}h`),
+        el('span', '', `${money(day.amount)}${day.advance ? ` −${formatNumber(day.advance)}` : ''}`));
       item.append(line);
-      if (row.advances) {
-        const advance = el('div', 'pp-pos-line');
-        advance.append(el('span', '', 'Zaliczki'), el('span', '', `− ${money(row.advances)}`));
-        item.append(advance);
-      }
-      const pay = el('div', 'pp-pos-line pp-strong');
-      pay.append(el('span', '', 'Do wypłaty'), el('span', '', money(row.toPay)));
-      item.append(pay);
-      page.append(item);
-      for (const key of Object.keys(totals)) totals[key] += row[key];
     }
-    const sum = el('div', 'pp-pos-sum');
-    for (const [label, value] of [['Osób', String(rows.length)], ['Godzin', formatNumber(totals.hours)], ['Zarobek', money(totals.amount)],
-      ['Zaliczki', money(totals.advances)], ['DO WYPŁATY', money(totals.toPay)]]) {
-      const line = el('div', 'pp-pos-line');
-      line.append(el('span', '', label), el('span', '', value));
-      sum.append(line);
-    }
-    page.append(sum);
+    page.append(item);
   }
-  if (!rows.length) page.append(el('p', 'pp-empty', 'Brak wpisów czasu pracy w tym tygodniu.'));
-  page.append(footer(format));
-  return [page];
-}
-
-function buildSlip(row, info, format) {
-  const slip = el('section', 'pp-doc pp-slip');
-  slip.append(headerBlock('Kwitek wypłaty', [weekLabel(info), approvalLabel(info)]));
-  const points = [...new Set(row.days.map((day) => info.locationName(day.locationId)))];
-  const who = el('div', 'pp-who');
-  who.append(el('strong', '', row.name), el('span', '', ROLE_LABELS[row.role] ?? row.role));
-  if (format !== 'a4' && points.length === 1) who.append(el('span', 'pp-info', `Punkt: ${points[0]}`));
-  slip.append(who);
-  const columns = format === 'a4'
-    ? ['Dzień', 'Punkt', 'Od', 'Do', 'Godz.', 'Stawka', 'Kwota']
-    : ['Dzień', 'Godz.', 'Kwota'];
-  const tableEl = table(columns, 'pp-days');
-  for (const day of row.days) {
-    const dayLabel = `${weekday(day.date)} ${shortDate(day.date).slice(0, 5)}`;
-    if (format === 'a4') {
-      addRow(tableEl.tBodies[0], [dayLabel, info.locationName(day.locationId), day.from, day.to,
-        formatNumber(day.hours), `${day.rate} zł/h`, money(day.amount)]);
-    } else {
-      addRow(tableEl.tBodies[0], [points.length > 1 ? `${dayLabel} ${info.locationName(day.locationId)}` : dayLabel,
-        `${formatNumber(day.hours)}×${day.rate}`, money(day.amount)]);
-    }
-  }
-  slip.append(tableEl);
-  const sums = el('div', 'pp-sums');
-  const lines = [['Godziny razem', `${formatNumber(row.hours)} h`], ['Zarobek', money(row.amount)]];
-  if (row.advances) lines.push(['Zaliczki pobrane', `− ${money(row.advances)}`]);
-  lines.push(['DO WYPŁATY', money(row.toPay)]);
-  for (const [label, value] of lines) {
-    const line = el('div', `pp-sum-line${label === 'DO WYPŁATY' ? ' pp-strong' : ''}`);
+  const total = el('div', 'pp-pos-sum');
+  for (const [label, value] of [['Godzin', formatNumber(sum(group.rows, 'hours'))], ['Zarobek', money(sum(group.rows, 'amount'))],
+    ['Zaliczki', money(sum(group.rows, 'advances'))], ['DO WYPŁATY', money(sum(group.rows, 'toPay'))]]) {
+    const line = el('div', 'pp-pos-line');
     line.append(el('span', '', label), el('span', '', value));
-    sums.append(line);
+    total.append(line);
   }
-  const paid = payoutText(info, row);
-  if (paid) sums.append(el('div', 'pp-paid', paid));
-  slip.append(sums);
-  const signs = el('div', 'pp-signs');
-  signs.append(el('div', '', 'Wypłacił(a): ....................'), el('div', '', 'Odebrał(a): ....................'));
-  slip.append(signs);
-  slip.append(el('div', 'pp-printed', `Wydrukowano: ${new Date().toLocaleString('pl-PL', { hourCycle: 'h23' })}`));
-  return slip;
+  page.append(total, el('div', 'pp-printed', printedAt()));
+  return page;
 }
 
+// ---------- kwitek wielkości wizytówki ----------
+function slip(row, location, info) {
+  const card = el('section', 'pp-slip');
+  const top = el('div', 'pp-slip-top');
+  top.append(el('strong', 'pp-slip-name', row.name), el('span', '', `${location.name} · ${dayMonth(info.weekStart)}–${dayMonth(info.weekEnd)}`));
+  card.append(top);
+  const mixedRoles = row.roles.length > 1;
+  card.append(el('div', 'pp-slip-role', mixedRoles ? row.roles.map(roleLabel).join(' / ') : roleLabel(row.roles[0])));
+
+  const days = el('table', 'pp-slip-days');
+  const head = el('tr');
+  const hours = el('tr');
+  const amounts = el('tr');
+  head.append(el('th', '', ''));
+  hours.append(el('th', '', 'h'));
+  amounts.append(el('th', '', 'zł'));
+  // Zawsze 7 kolumn (pn–nd), żeby każdy kwitek wyglądał tak samo; dzień wolny zostaje pusty.
+  const week = Array.from({ length: 7 }, (_, index) => addDays(info.weekStart, index));
+  const byDate = new Map();
+  for (const day of row.days) {
+    const entry = byDate.get(day.date) ?? { hours: 0, amount: 0, advance: 0, roles: [] };
+    entry.hours += day.hours;
+    entry.amount += day.amount;
+    entry.advance += day.advance;
+    if (!entry.roles.includes(day.role)) entry.roles.push(day.role);
+    byDate.set(day.date, entry);
+  }
+  for (const date of week) {
+    const entry = byDate.get(date);
+    const roleMark = mixedRoles && entry ? ` ${entry.roles.map((role) => ROLE_SHORT[role]?.[0] ?? '').join('')}` : '';
+    head.append(el('th', entry ? '' : 'pp-off', `${weekday(date)}${roleMark}`));
+    hours.append(el('td', '', entry ? formatNumber(entry.hours) : ''));
+    amounts.append(el('td', '', entry ? formatNumber(entry.amount) : ''));
+  }
+  days.append(head, hours, amounts);
+  if (row.advances) {
+    // Zaliczka w dniu, w którym została pobrana.
+    const advances = el('tr', 'pp-slip-adv');
+    advances.append(el('th', '', 'zal.'));
+    for (const date of week) {
+      const advance = byDate.get(date)?.advance;
+      advances.append(el('td', '', advance ? `−${formatNumber(advance)}` : ''));
+    }
+    days.append(advances);
+  }
+  card.append(days);
+
+  const total = el('div', 'pp-slip-total');
+  const parts = [`${formatNumber(row.hours)} h`, `zarobek ${money(row.amount)}`];
+  if (row.advances) parts.push(`zaliczki −${money(row.advances)}`);
+  total.append(el('span', 'pp-slip-parts', parts.join(' · ')));
+  const pay = el('div', 'pp-slip-pay');
+  pay.append(el('span', '', 'Do wypłaty'), el('strong', '', money(row.toPay)));
+  card.append(total, pay);
+  if (!info.approval?.isCurrent) card.append(el('div', 'pp-slip-note', 'wydruk kontrolny — tygodniówka niezatwierdzona'));
+  return card;
+}
+
+function slipsA4(groups, info) {
+  const slips = groups.flatMap((group) => group.rows.map((row) => slip(row, group.location, info)));
+  const pages = [];
+  for (let index = 0; index < slips.length; index += SLIPS_PER_A4) {
+    const page = el('section', 'pp-doc pp-slip-sheet');
+    page.append(...slips.slice(index, index + SLIPS_PER_A4));
+    pages.push(page);
+  }
+  return pages;
+}
+
+function slipsPos(groups, info) {
+  return groups.flatMap((group) => group.rows.map((row) => {
+    const page = el('section', 'pp-doc pp-slip-roll');
+    page.append(slip(row, group.location, info));
+    return page;
+  }));
+}
+
+// ---------- drukowanie ----------
 function ensureArea() {
   let area = document.querySelector('#printArea');
   if (!area) {
@@ -235,21 +302,25 @@ function setPageStyle(css) {
 
 /**
  * kind: 'list' | 'slips'; format: 'a4' | 'pos'.
- * info: { weekStart, weekEnd, scope, approval, payouts, locationName(id) }
+ * groups: wynik payrollByPoint. info: { weekStart, weekEnd, approval }
  */
-export function printPayroll(kind, format, rows, info) {
+export function printPayroll(kind, format, groups, info) {
+  if (!groups.length) throw new Error('Brak wpisów czasu pracy w tym tygodniu.');
   const area = ensureArea();
-  area.className = `pp-${format}`;
-  const docs = kind === 'list' ? buildList(rows, info, format) : rows.map((row) => buildSlip(row, info, format));
-  if (!docs.length) throw new Error('Brak pracowników do wydruku w tym tygodniu.');
+  area.className = `pp-${format} pp-kind-${kind}`;
+  let docs;
+  if (kind === 'list') docs = groups.map((group) => (format === 'a4' ? listA4(group, info) : listPos(group, info)));
+  else docs = format === 'a4' ? slipsA4(groups, info) : slipsPos(groups, info);
   area.replaceChildren(...docs);
   document.body.classList.add('printing-payroll');
   if (format === 'a4') {
-    setPageStyle('@page { size: A4 portrait; margin: 12mm; }');
+    setPageStyle(kind === 'list'
+      ? '@page { size: A4 landscape; margin: 10mm; }'
+      : '@page { size: A4 portrait; margin: 6mm; }');
   } else {
-    // Rolka 80 mm: wysokość strony = najdłuższy dokument, aby drukarka z obcinakiem cięła po każdym kwitku.
-    const tallest = Math.max(...docs.map((doc) => doc.scrollHeight || 0), 200);
-    const heightMm = Math.ceil(tallest * 25.4 / 96) + 12;
+    // Rolka 80 mm: wysokość strony = najdłuższy dokument, aby drukarka z obcinakiem cięła po każdym.
+    const tallest = Math.max(...docs.map((doc) => doc.scrollHeight || 0), 120);
+    const heightMm = Math.ceil(tallest * 25.4 / 96) + 8;
     setPageStyle(`@page { size: 80mm ${heightMm}mm; margin: 0; }`);
   }
   const cleanUp = () => {
