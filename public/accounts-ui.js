@@ -2,7 +2,7 @@
 // Samo dodanie konta tutaj nadaje rolę w aplikacji; adres musi też przejść
 // przez Cloudflare Access (lista e-maili w polityce aplikacji).
 
-const ROLE_LABELS = { punkt: 'Punkt', menadzer: 'Menadżer', szef: 'Szef', serwis: 'Serwis' };
+const ROLE_LABELS = { punkt: 'Punkt', menadzer: 'Menadżer', szef: 'Szef', serwis: 'Serwis', kierowca: 'Kierowca' };
 const canManageAccounts = (user) => user?.role === 'serwis' || user?.role === 'szef';
 
 function hideMainViews() {
@@ -92,14 +92,14 @@ export function setUpSessionControls(config) {
   const user = config.user;
   const badge = document.querySelector('#userBadge');
   if (badge && user) {
-    badge.textContent = `${user.email} · ${roleLabel(user)}${user.role === 'punkt' ? ` ${config.locations[0]?.name ?? ''}` : ''}`;
+    badge.textContent = `${user.role === 'kierowca' ? user.label : user.email} · ${roleLabel(user)}${user.role === 'punkt' ? ` ${config.locations[0]?.name ?? ''}` : ''}`;
     badge.classList.remove('hidden');
   }
   const viaSession = Boolean(user?.viaSession);
   const logout = document.querySelector('#logoutButton');
   const change = document.querySelector('#changePasswordButton');
   logout?.classList.toggle('hidden', !viaSession);
-  change?.classList.toggle('hidden', !viaSession);
+  change?.classList.toggle('hidden', !viaSession || user?.role === 'kierowca');
   logout?.addEventListener('click', async () => {
     try {
       await fetch('/api/logout', { method: 'POST' });

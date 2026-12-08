@@ -99,7 +99,67 @@ export const SCHEMA = [
     expires_at TEXT NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS sessions_login ON sessions (login)`,
+  // Jednorazowe linki logowania kierowców (QR z komputera punktu albo link od biura): w bazie tylko skrót tokenu.
+  `CREATE TABLE IF NOT EXISTS login_tokens (
+    token_hash TEXT PRIMARY KEY,
+    login TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    location_id TEXT,
+    issued_by TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL,
+    used_at TEXT
+  )`,
+  `CREATE INDEX IF NOT EXISTS login_tokens_login ON login_tokens (login, created_at)`,
+  // Karta kierowcy: stan auta na start zmiany, miejsce pozostawienia auta na koniec.
+  `CREATE TABLE IF NOT EXISTS driver_shifts (
+    id TEXT PRIMARY KEY,
+    employee_id TEXT NOT NULL,
+    employee_name TEXT NOT NULL,
+    location_id TEXT NOT NULL,
+    work_date TEXT NOT NULL,
+    vehicle_id TEXT,
+    registration TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL CHECK (status IN ('open', 'closed')),
+    started_at TEXT NOT NULL,
+    start_ok INTEGER NOT NULL,
+    start_issues TEXT NOT NULL DEFAULT '',
+    start_km INTEGER,
+    ended_at TEXT,
+    end_place TEXT NOT NULL DEFAULT '',
+    end_notes TEXT NOT NULL DEFAULT '',
+    end_km INTEGER,
+    checkin_at TEXT
+  )`,
+  // Potwierdzenie obecności kierowcy: skan QR na komputerze punktu.
+  `CREATE TABLE IF NOT EXISTS driver_checkins (
+    id INTEGER PRIMARY KEY,
+    employee_id TEXT NOT NULL,
+    location_id TEXT NOT NULL,
+    work_date TEXT NOT NULL,
+    at TEXT NOT NULL,
+    issued_by TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS driver_checkins_day ON driver_checkins (employee_id, work_date)`,
+  `CREATE INDEX IF NOT EXISTS driver_shifts_day ON driver_shifts (work_date, location_id)`,
+  `CREATE INDEX IF NOT EXISTS driver_shifts_employee ON driver_shifts (employee_id, status)`,
 ];
+
+// Kolumny dopisane po pierwszym wdrożeniu (ALTER TABLE, gdy ich brakuje).
+const ADDED_COLUMNS = [
+  ['employees', 'phone', "ALTER TABLE employees ADD COLUMN phone TEXT NOT NULL DEFAULT ''"],
+];
+
+async function addMissingColumns(db) {
+  const known = new Map();
+  for (const [table, column, sql] of ADDED_COLUMNS) {
+    if (!known.has(table)) known.set(table, (await db.all(`PRAGMA table_info(${table})`)).map((row) => row.name));
+    if (!known.get(table).includes(column)) {
+      await db.exec(sql);
+      known.get(table).push(column);
+    }
+  }
+}
 
 export function isUniqueViolation(error) {
   return /UNIQUE constraint failed/i.test(String(error?.message ?? error))
@@ -153,11 +213,9 @@ export async function ensureSchema(db) {
   if (db.kind === 'node') {
     await db.exec('PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;');
     for (const statement of SCHEMA) await db.exec(statement);
-    const columns = await db.all('PRAGMA table_info(employees)');
-    if (!columns.some((column) => column.name === 'phone')) {
-      await db.exec("ALTER TABLE employees ADD COLUMN phone TEXT NOT NULL DEFAULT ''");
-    }
+    await addMissingColumns(db);
     return;
   }
   await db.batch(SCHEMA.map((sql) => [sql]));
+  await addMissingColumns(db);
 }

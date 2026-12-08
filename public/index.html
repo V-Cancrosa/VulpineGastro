@@ -48,7 +48,7 @@
       <section id="loginView" class="auth-view hidden">
         <form id="loginForm" class="panel auth-panel">
           <h2>Logowanie</h2>
-          <p class="auth-hint">Punkt, menadżer, szef albo serwis.</p>
+          <p class="auth-hint">Punkt, menadżer, szef albo serwis. Kierowca: zeskanuj telefonem kod QR z komputera punktu.</p>
           <label>Login
             <input name="login" autocomplete="username" autocapitalize="none" spellcheck="false" required>
           </label>
@@ -80,6 +80,17 @@
         </form>
       </section>
 
+      <section id="driverView" class="driver-view hidden">
+        <div class="page-heading">
+          <div>
+            <p class="eyebrow">KARTA KIEROWCY</p>
+            <h2 id="driverName"></h2>
+          </div>
+        </div>
+        <p id="driverMessage" class="notice" role="status" aria-live="polite"></p>
+        <div id="driverBody"></div>
+      </section>
+
       <section id="pointView" data-view="point">
         <div class="page-heading">
           <div>
@@ -102,12 +113,40 @@
           <button type="button" class="sheet-mode-button" data-sheet-mode="orders">Spis i zamówienia</button>
           <button type="button" class="sheet-mode-button" data-sheet-mode="forms">Formularze</button>
           <button type="button" class="sheet-mode-button" data-sheet-mode="payouts">Wypłaty</button>
+          <button type="button" class="sheet-mode-button" data-sheet-mode="drivers">Kierowcy</button>
           <label class="sheet-mode-toggle"><input id="legacyViewToggle" type="checkbox"> Widok arkusza (stary)</label>
           <span class="sheet-mode-hint">Pola zapisują się same po wyjściu z nich. Esc = cofnij.</span>
         </nav>
         <div data-sheet-pane="sheet">
           <div id="dayCard" class="day-card"></div>
           <div id="sheetGrid" class="sheet-grid hidden"></div>
+        </div>
+        <div class="hidden" data-sheet-pane="drivers">
+          <article class="panel">
+            <div class="section-title">
+              <span class="step">QR</span>
+              <div><h3>Logowanie kierowcy</h3><p>Wybierz kierowcę i pokaż mu kod. Skan loguje telefon na 30 dni i potwierdza obecność na punkcie.</p></div>
+            </div>
+            <form id="driverQrForm" class="form driver-qr-form">
+              <label>Kierowca <select id="driverQrSelect" required></select></label>
+              <button class="button primary" type="submit">Pokaż kod QR</button>
+            </form>
+            <div id="driverQrBox" class="driver-qr-box"></div>
+            <p id="pointDriversNotice" class="notice" role="status"></p>
+          </article>
+          <article class="panel">
+            <div class="section-title">
+              <span class="step">A</span>
+              <div><h3>Kierowcy i auta tego dnia</h3><p>Stan auta na start i miejsce, gdzie zostało na koniec.</p></div>
+              <button id="refreshPointDrivers" class="small-button" type="button">Odśwież</button>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead><tr><th>Dzień</th><th>Kierowca</th><th>Auto</th><th>Start</th><th>Stan na start</th><th>Koniec · gdzie auto</th></tr></thead>
+                <tbody id="pointDriversBody"></tbody>
+              </table>
+            </div>
+          </article>
         </div>
         <div class="form-grid hidden" data-sheet-pane="forms">
           <article class="panel">
@@ -467,6 +506,30 @@
             <table>
               <thead><tr><th>Powiadomienie e-mail</th><th>Odbiorca</th><th>Status</th><th>Wysłano / błąd</th></tr></thead>
               <tbody id="notificationsBody"></tbody>
+            </table>
+          </div>
+        </article>
+        <article id="officeDriversPanel" class="panel">
+          <div class="section-title">
+            <span class="step">D</span>
+            <div><h3>Kierowcy i auta</h3><p>Zmiany kierowców: stan auta na start (⚠ = usterka), gdzie auto zostało na koniec. ✓QR = obecność potwierdzona skanem na punkcie.</p></div>
+          </div>
+          <div class="form driver-qr-form">
+            <label>Kierowca <select id="officeDriverSelect"></select></label>
+            <label>Punkt (dla QR) <select id="officeDriverLocation"></select></label>
+            <button id="officeDriverQr" class="button secondary" type="button">Pokaż kod QR</button>
+            <button id="officeDriverLink" class="button secondary" type="button">Kopiuj link logowania (24 h)</button>
+          </div>
+          <div id="officeQrBox" class="driver-qr-box"></div>
+          <p id="officeDriversNotice" class="notice" role="status"></p>
+          <div class="selectors">
+            <label>Od <input id="officeDriversFrom" type="date"></label>
+            <label>Do <input id="officeDriversTo" type="date"></label>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Dzień · punkt</th><th>Kierowca</th><th>Auto</th><th>Start</th><th>Stan na start</th><th>Koniec · gdzie auto</th><th>Przejechane</th></tr></thead>
+              <tbody id="officeDriversBody"></tbody>
             </table>
           </div>
         </article>
