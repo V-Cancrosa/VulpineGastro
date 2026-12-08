@@ -47,6 +47,24 @@ function timeOf(value) {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 }
 
+function fullWeekday(date) {
+  const name = new Date(`${date}T12:00:00`).toLocaleDateString('pl-PL', { weekday: 'long' });
+  return name.charAt(0).toUpperCase() + name.slice(1);
+}
+
+function dashDate(date) {
+  const [year, month, day] = date.split('-');
+  return `${day}-${month}-${year}`;
+}
+
+// 6,25 h → „6 h 15 min”
+function hoursMinutes(hours) {
+  const minutes = Math.round(hours * 60);
+  const h = Math.floor(minutes / 60);
+  const m = minutes % 60;
+  return m ? `${h} h ${m} min` : `${h} h`;
+}
+
 function roleLabel(role) {
   return ROLE_LABELS[role] ?? role;
 }
@@ -78,6 +96,8 @@ export function payrollRows(cards, payFor) {
         to: timeOf(worker.checkOut),
         hours: round2(pay.hours),
         rate: pay.rate,
+        bonus: Number(pay.bonus || 0),
+        condition: pay.condition || '',
         amount: round2(pay.amount),
         advance,
         toPay: round2(pay.amount - advance),
@@ -149,18 +169,22 @@ function listA4(group, info) {
   page.append(header);
 
   const layout = el('div', 'pp-list-layout');
-  const detail = table(['Lp.', 'Imię i nazwisko', 'Rola', 'Dzień', 'Godziny', 'Zarobek', 'Zaliczki', 'Do wypłaty'], 'pp-list-days');
+  const detail = table(['Lp.', 'Imię i nazwisko', 'Rola', 'Dzień', 'Data', 'Czas pracy', 'Godziny', 'Stawka',
+    'Dodatek', 'Zarobek', 'Zaliczki', 'Do wypłaty'], 'pp-list-days');
   let number = 0;
   group.rows.forEach((row, rowIndex) => {
     row.days.forEach((day, dayIndex) => {
       number += 1;
       const tr = addRow(detail.tBodies[0], [String(number), dayIndex === 0 ? row.name : '', roleLabel(day.role),
-        `${weekday(day.date)} ${dayMonth(day.date)}`, `${formatNumber(day.hours)} h`, money(day.amount),
+        fullWeekday(day.date), dashDate(day.date), hoursMinutes(day.hours), formatNumber(day.hours),
+        `${formatNumber(day.rate)} zł/h`, day.condition, money(day.amount),
         day.advance ? money(day.advance) : '', money(day.toPay)]);
+      if (day.bonus) tr.cells[8].classList.add('pp-bonus-on');
       if (dayIndex === 0 && rowIndex > 0) tr.classList.add('pp-person-start');
     });
   });
-  addRow(detail.tFoot, ['', 'Razem', '', '', `${formatNumber(sum(group.rows, 'hours'))} h`, money(sum(group.rows, 'amount')),
+  const totalHours = sum(group.rows, 'hours');
+  addRow(detail.tFoot, ['', 'Razem', '', '', '', hoursMinutes(totalHours), formatNumber(totalHours), '', '', money(sum(group.rows, 'amount')),
     money(sum(group.rows, 'advances')), money(sum(group.rows, 'toPay'))], 'pp-total');
 
   const short = table(['Imię i nazwisko', 'Wypłata'], 'pp-list-short');
@@ -185,9 +209,13 @@ function listPos(group, info) {
     item.append(title);
     for (const day of row.days) {
       const line = el('div', 'pp-pos-line pp-pos-day');
-      line.append(el('span', '', `${weekday(day.date)} ${dayMonth(day.date)} ${ROLE_SHORT[day.role] ?? ''} ${formatNumber(day.hours)}h`),
-        el('span', '', `${money(day.amount)}${day.advance ? ` −${formatNumber(day.advance)}` : ''}`));
-      item.append(line);
+      line.append(el('span', '', `${fullWeekday(day.date)} ${dashDate(day.date)} ${ROLE_SHORT[day.role] ?? ''}`),
+        el('span', '', money(day.amount)));
+      const detailLine = el('div', 'pp-pos-line pp-pos-detail');
+      detailLine.append(el('span', '', `${hoursMinutes(day.hours)} (${formatNumber(day.hours)} h) × ${formatNumber(day.rate)} zł/h`),
+        el('span', '', day.advance ? `zal. −${formatNumber(day.advance)}` : ''));
+      item.append(line, detailLine);
+      if (day.condition) item.append(el('div', 'pp-pos-cond', day.condition));
     }
     page.append(item);
   }

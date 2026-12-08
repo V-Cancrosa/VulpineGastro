@@ -221,13 +221,31 @@ function dailyTurnover(card) {
   return card.sales.reduce((sum, sale) => sum + Number(sale.amount || 0), 0);
 }
 
+// Stawka dnia z opisem dodatku: kierowca +1 zł/h za min. 3 kursy na godzinę pracy, pomoc +1 zł/h za każde
+// pełne 1000 zł utargu ponad 4000 zł, kucharz +1 zł/h za każde pełne 500 zł ponad 4000 zł.
 function payFor(worker, card) {
   const hours = hoursWorked(worker);
-  let rate = 0;
-  if (worker.role === 'kucharz') rate = 17 + Math.max(0, Math.floor((dailyTurnover(card) - 4000) / 500));
-  if (worker.role === 'pomoc') rate = 15 + Math.max(0, Math.floor((dailyTurnover(card) - 4000) / 1000));
-  if (worker.role === 'kierowca') rate = 13 + (hours > 0 && Number(worker.trips || 0) / hours >= 3 ? 1 : 0);
-  return { hours, rate, amount: Math.round(hours * rate * 100) / 100 };
+  const turnover = dailyTurnover(card);
+  let base = 0;
+  let bonus = 0;
+  let condition = '';
+  if (worker.role === 'kucharz' || worker.role === 'pomoc') {
+    const step = worker.role === 'kucharz' ? 500 : 1000;
+    base = worker.role === 'kucharz' ? 17 : 15;
+    bonus = Math.max(0, Math.floor((turnover - 4000) / step));
+    condition = bonus
+      ? `utarg ${formatNumber(Math.round(turnover))} zł > 4000: +${bonus} zł/h`
+      : `utarg ${formatNumber(Math.round(turnover))} zł — bez dodatku`;
+  }
+  if (worker.role === 'kierowca') {
+    base = 13;
+    const trips = Number(worker.trips || 0);
+    const perHour = hours > 0 ? trips / hours : 0;
+    bonus = hours > 0 && perHour >= 3 ? 1 : 0;
+    condition = `${trips} kursów, ${formatNumber(Math.round(perHour * 100) / 100)}/h ${bonus ? '≥ 3: +1 zł/h' : '< 3 — bez dodatku'}`;
+  }
+  const rate = base + bonus;
+  return { hours, rate, base, bonus, condition, amount: Math.round(hours * rate * 100) / 100 };
 }
 
 function el(tag, className, text) {

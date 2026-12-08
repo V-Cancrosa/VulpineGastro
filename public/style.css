@@ -357,8 +357,11 @@ footer { color: #7a847d; font-size: 11px; padding: 0 24px 25px; text-align: cent
 .pp-table th { background: #e8e8e8; }
 .pp-total td { font-weight: 700; }
 /* lista zbiorcza A4: szczegóły dni + obok krótka lista */
-.pp-list-layout { align-items: start; display: grid; gap: 8mm; grid-template-columns: 1fr 62mm; }
-.pp-list-days td:nth-child(n+5) { text-align: right; }
+.pp-list-layout { align-items: start; display: grid; gap: 8mm; grid-template-columns: 1fr 52mm; }
+.pp-list-days td:nth-child(n+6) { text-align: right; }
+.pp-list-days td:nth-child(9) { font-size: 8.5px; text-align: left; white-space: nowrap; }
+.pp-list-days td.pp-bonus-on { font-weight: 700; }
+.pp-list-days td { white-space: nowrap; }
 .pp-list-days td:nth-child(1) { text-align: right; width: 8mm; }
 .pp-list-days tr.pp-person-start td { border-top: 2px solid #000; }
 .pp-list-short td:last-child { text-align: right; }
@@ -370,6 +373,8 @@ footer { color: #7a847d; font-size: 11px; padding: 0 24px 25px; text-align: cent
 .pp-pos-line { display: flex; gap: 6px; justify-content: space-between; }
 .pp-pos-name { font-size: 12px; }
 .pp-pos-day { font-size: 10.5px; }
+.pp-pos-detail, .pp-pos-cond { font-size: 9.5px; }
+.pp-pos-cond { padding-left: 2mm; }
 .pp-pos-sum { border-top: 2px solid #000; font-size: 12px; margin-top: 4px; padding-top: 3px; }
 /* kwitek wielkości wizytówki: A4 = 2 × 6 do wycięcia */
 .pp-slip-sheet { display: grid; grid-auto-rows: 47mm; grid-template-columns: repeat(2, 99mm); }
