@@ -182,7 +182,8 @@ export function cardIssues(card) {
     add('start', 'error', 'Kucharz nie rozpoczął dnia — wybierz swoje imię na górze karty.');
     return issues;
   }
-  if (blank(card.openingCash)) add('opening-cash', 'error', 'Przelicz kasetkę na otwarcie.');
+  // Dzień otwarty ponownie przez biuro nie wymaga ponownego przeliczenia kasetki na otwarcie.
+  if (blank(card.openingCash) && !card.reopenHistory?.length) add('opening-cash', 'error', 'Przelicz kasetkę na otwarcie.');
   else {
     const difference = openingDifference(card);
     if (difference) add('opening-cash', 'warn', `Kasetka na otwarcie różni się od wczorajszej o ${difference > 0 ? '+' : ''}${difference.toFixed(2).replace('.', ',')} zł.`);

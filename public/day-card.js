@@ -226,6 +226,43 @@ function renderHeader(card) {
   return bar;
 }
 
+// Zamknięty dzień: biuro otwiera od razu, punkt wysyła prośbę z powodem do akceptacji przez biuro.
+function renderReopen(card) {
+  const section = panel('Dzień zamknięty', 'reopen', 'dc-reopen');
+  const request = card.reopenRequest;
+  const office = context.isOffice?.();
+  const run = async (action, reason = '') => {
+    try {
+      await context.reopen(action, reason);
+    } catch (error) {
+      context.alert('Nie udało się', error.message);
+    }
+  };
+  if (card.closedAt) section.append(el('p', 'dc-hint', `Zamknięto: ${new Date(card.closedAt).toLocaleString('pl-PL', { hourCycle: 'h23' })}.`));
+  if (request) {
+    section.append(el('p', 'dc-request', `Prośba o ponowne otwarcie od ${request.requestedBy} (${new Date(request.requestedAt).toLocaleString('pl-PL', { hourCycle: 'h23' })}): ${request.reason}`));
+  }
+  const row = el('div', 'dc-row');
+  if (office) {
+    row.append(button('Otwórz dzień ponownie', 'button primary', () => {
+      const reason = request ? request.reason : window.prompt('Dlaczego otwierasz dzień ponownie? (opcjonalnie)') ?? null;
+      if (reason === null) return;
+      void run('reopen', reason);
+    }));
+    if (request) row.append(button('Odrzuć prośbę', 'button secondary', () => void run('reopen-reject')));
+  } else if (request) {
+    row.append(el('p', 'dc-hint', 'Prośba czeka na akceptację biura (menadżer, szef).'));
+  } else {
+    row.append(button('Poproś o ponowne otwarcie', 'button secondary', () => {
+      const reason = window.prompt('Co trzeba poprawić? Biuro zobaczy ten powód.');
+      if (!reason?.trim()) return;
+      void run('reopen-request', reason.trim());
+    }));
+  }
+  section.append(row);
+  return section;
+}
+
 function renderStart(card) {
   const section = panel('Start dnia', 'start', 'dc-start');
   const time = defaultTime(card);
@@ -278,7 +315,7 @@ function renderOpening(card) {
     input('open-cash', showNumber(card.openingCash), (target, raw) => setField(target, 'openingCash', raw, 'Kasetka na otwarcie'), { label: 'Przeliczona teraz', suffix: 'zł' }));
   const difference = openingDifference(card);
   if (difference !== null) cash.append(readout('Różnica', money(difference), difference ? 'dc-bad' : 'dc-good'));
-  if (card.openingCash === null || card.openingCash === undefined || card.openingCash === '') {
+  if (card.status !== 'closed' && !card.reopenHistory?.length && (card.openingCash === null || card.openingCash === undefined || card.openingCash === '')) {
     cash.classList.add('dc-required');
     cash.append(el('p', 'dc-hint', 'Kasetka jest wymagana — po jej przeliczeniu odblokuje się reszta karty.'));
   }
@@ -521,6 +558,13 @@ function renderDough(card) {
   return section;
 }
 
+function setOwnerCash(card, raw) {
+  const amount = parseAmount(raw, 'Gotówka od szefów');
+  card.ownerCash = card.ownerCash.filter((item) => item.source !== SOURCE);
+  if (amount) card.ownerCash.push({ id: crypto.randomUUID(), amount, note: '', source: SOURCE });
+  return true;
+}
+
 function renderClosing(card) {
   const section = panel('Zamknięcie kasetki', 'closing-cash');
   const cooks = card.workers.filter((worker) => worker.role === 'kucharz');
@@ -529,6 +573,8 @@ function renderClosing(card) {
   row.append(
     input('c-taken', showNumber(card.cashTaken), (target, raw) => setField(target, 'cashTaken', raw, 'Kwota zabrana'), { label: 'Kwota zabrana', suffix: 'zł' }),
     input('c-payouts', showNumber(card.cashPayouts), (target, raw) => setField(target, 'cashPayouts', raw, 'Wypłaty'), { label: 'Wypłaty z kasetki', suffix: 'zł' }),
+    input('c-owner', showNumber(card.ownerCash.filter((item) => item.source === SOURCE).reduce((sum, item) => sum + Number(item.amount || 0), 0) || null),
+      (target, raw) => setOwnerCash(target, raw), { label: 'Gotówka od szefów', suffix: 'zł', disabled: card.ownerCash.some((item) => item.source !== SOURCE) }),
     readout('Stan wirtualny', expected === null ? '—' : money(expected)),
     input('c-counted', showNumber(card.countedCash), (target, raw) => setField(target, 'countedCash', raw, 'Kasetka przeliczona'), { label: 'Przeliczona', suffix: 'zł' }),
   );
@@ -604,6 +650,12 @@ function setView(view) {
   document.querySelector('#sheetGrid')?.classList.toggle('hidden', view !== 'sheet');
   const toggle = document.querySelector('#legacyViewToggle');
   if (toggle) toggle.checked = view === 'sheet';
+  // „Formularze” to stary sposób wpisywania — widoczne tylko razem ze starym widokiem arkusza.
+  const forms = document.querySelector('[data-sheet-mode="forms"]');
+  if (forms) {
+    forms.classList.toggle('hidden', view !== 'sheet');
+    if (view !== 'sheet' && forms.classList.contains('active')) document.querySelector('[data-sheet-mode="sheet"]')?.click();
+  }
 }
 
 export function setUpDayCard(options) {
@@ -621,12 +673,13 @@ export function renderDayCard(card) {
   // Tekst wpisany w trakcie zapisu innego pola przechodzi do przerysowanego pola.
   const typed = focusKey && active.value !== active.dataset.initial ? active.value : null;
   const nodes = [renderHeader(card)];
+  if (card.status === 'closed') nodes.push(renderReopen(card));
   if (!dayStarted(card)) {
     nodes.push(renderStart(card));
   } else {
     nodes.push(renderOpening(card));
     const rest = el('fieldset', 'dc-rest');
-    const locked = card.openingCash === null || card.openingCash === undefined || card.openingCash === '';
+    const locked = card.status !== 'closed' && !card.reopenHistory?.length && (card.openingCash === null || card.openingCash === undefined || card.openingCash === '');
     rest.disabled = locked;
     if (locked) rest.append(el('p', 'dc-locked', 'Najpierw przelicz kasetkę na otwarcie.'));
     rest.append(renderCrew(card), renderSales(card), renderPurchases(card), renderDough(card), renderClosing(card));

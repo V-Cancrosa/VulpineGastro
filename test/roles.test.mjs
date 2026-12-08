@@ -175,3 +175,34 @@ test('logowanie loginem i hasłem: hasło tymczasowe, zmiana, wylogowanie, bloka
   for (let i = 0; i < 5; i += 1) await loginAs('gorki', 'zle');
   assert.equal((await loginAs('gorki', 'nowe-haslo-123')).status, 429);
 });
+
+test('zamknięty dzień: punkt prosi o otwarcie, biuro otwiera', async (t) => {
+  const api = await startServer(t);
+  await api('/api/users/piatkowo', OWNER, { method: 'PUT', body: JSON.stringify({ role: 'punkt', locationId: 'location-1' }) });
+  await api('/api/users/menadzer', OWNER, { method: 'PUT', body: JSON.stringify({ role: 'menadzer' }) });
+  const point = 'piatkowo';
+  const closedCard = {
+    ...card('location-1'), status: 'closed', closedAt: '2026-11-19T01:30:00.000Z', countedCash: 100, cashVerifiedBy: 'Anna Kucharz',
+    workers: [{ id: 'w1', name: 'Anna Kucharz', role: 'kucharz', checkIn: '2026-11-18T14:00', checkOut: '2026-11-19T01:00', trips: 0 }],
+  };
+  const path = '/api/cards/location-1/2026-11-18';
+  assert.equal((await api(path, point, { method: 'PUT', body: JSON.stringify({ expectedVersion: 0, card: closedCard }) })).status, 200);
+  const edit = await api(path, point, { method: 'PUT', body: JSON.stringify({ expectedVersion: 1, card: { ...closedCard, status: 'open' } }) });
+  assert.equal(edit.status, 409);
+  assert.equal((await api(`${path}/reopen`, point, { method: 'POST', body: '{}' })).status, 403);
+  assert.equal((await api(`${path}/reopen-request`, point, { method: 'POST', body: '{}' })).status, 400);
+  const asked = await api(`${path}/reopen-request`, point, { method: 'POST', body: JSON.stringify({ reason: 'Brak tankowania' }) });
+  assert.equal(asked.status, 200);
+  const list = await (await api('/api/reopen-requests', 'menadzer')).json();
+  assert.equal(list.length, 1);
+  assert.equal(list[0].reason, 'Brak tankowania');
+  const opened = await api(`${path}/reopen`, 'menadzer', { method: 'POST', body: '{}' });
+  assert.equal(opened.status, 200);
+  const result = await opened.json();
+  assert.equal(result.card.status, 'open');
+  assert.equal(result.card.reopenRequest, undefined);
+  assert.equal(result.card.reopenHistory[0].accepted, true);
+  assert.equal(result.version, 3);
+  const fix = await api(path, point, { method: 'PUT', body: JSON.stringify({ expectedVersion: 3, card: result.card }) });
+  assert.equal(fix.status, 200);
+});
