@@ -9,6 +9,7 @@ import {
 } from './format.js';
 import { renderSheetSections, setUpSheetSections } from './sheet-ui.js';
 import { currentWorkDate, renderSheetGrid, setUpSheetGrid } from './sheet-grid.js';
+import { payrollRows, printPayroll } from './print-payroll.js';
 import { applyUserRole, setUpAccounts, setUpSessionControls, showLogin, showPasswordChange } from './accounts-ui.js';
 import { doughSummary, driverBalance, mileage, orderList, virtualCash } from './sheet-model.js';
 
@@ -1120,6 +1121,43 @@ async function closeCurrentDay() {
   await saveCurrentCard(true);
 }
 
+function runPayrollPrint(kind, format, cards, info) {
+  try {
+    printPayroll(kind, format, payrollRows(cards, payFor), { ...info, locationName });
+  } catch (error) {
+    setNotice(error.message, true);
+    showSyncAlert('Nie można wydrukować', error.message, true);
+  }
+}
+
+async function printPointPayroll(kind, format) {
+  const info = document.querySelector('#pointPayoutInfo');
+  const start = document.querySelector('#pointWeekInput').value;
+  const locationId = selectedLocation();
+  if (!start) return;
+  const end = shiftDate(start, 6);
+  info.textContent = 'Pobieram karty tygodnia…';
+  try {
+    const response = await fetch(`/api/cards?from=${encodeURIComponent(start)}&to=${encodeURIComponent(end)}`);
+    const records = await responseJson(response);
+    if (!response.ok) throw new Error(records.error || `Nie udało się pobrać kart (${response.status}).`);
+    const cards = records.map((record) => record.card).filter((card) => card.locationId === locationId);
+    let approval = null;
+    const approvalResponse = await fetch(`/api/payroll-approvals?from=${encodeURIComponent(start)}`);
+    if (approvalResponse.ok) approval = (await responseJson(approvalResponse)).approval;
+    info.textContent = `${locationName(locationId)}: ${cards.length} kart z tygodnia ${start} — ${end}. Kwitki liczą tylko dni przepracowane w tym punkcie.`;
+    runPayrollPrint(kind, format, cards, {
+      weekStart: start,
+      weekEnd: end,
+      scope: `Punkt: ${locationName(locationId)}`,
+      approval,
+      payouts: [],
+    });
+  } catch (error) {
+    info.textContent = `${error.message} Wydruk wymaga połączenia z serwerem.`;
+  }
+}
+
 function mondayOf(value) {
   const date = new Date(`${value}T12:00:00`);
   const offset = (date.getDay() + 6) % 7;
@@ -1670,7 +1708,30 @@ function setUpNavigation() {
     if (!isDriver) event.currentTarget.form.elements.vehicleId.value = '';
   });
   document.querySelector('#scheduleForm').elements.workDate.addEventListener('change', () => void refreshManager());
-  document.querySelector('#printButton').addEventListener('click', () => window.print());
+  for (const button of document.querySelectorAll('[data-manager-print]')) {
+    button.addEventListener('click', () => {
+      const [kind, format] = button.dataset.managerPrint.split(':');
+      const start = document.querySelector('#weekStartInput').value;
+      runPayrollPrint(kind, format, managerCards.map((record) => record.card), {
+        weekStart: start,
+        weekEnd: shiftDate(start, 6),
+        scope: 'Wszystkie punkty',
+        approval: payrollApproval,
+        payouts: managerPayouts,
+      });
+    });
+  }
+  for (const button of document.querySelectorAll('[data-point-print]')) {
+    button.addEventListener('click', () => {
+      const [kind, format] = button.dataset.pointPrint.split(':');
+      void printPointPayroll(kind, format);
+    });
+  }
+  const pointWeekInput = document.querySelector('#pointWeekInput');
+  pointWeekInput.value = mondayOf(shiftDate(currentWorkDate(), -7));
+  pointWeekInput.addEventListener('change', () => {
+    if (pointWeekInput.value) pointWeekInput.value = mondayOf(pointWeekInput.value);
+  });
   document.querySelector('#exportButton').addEventListener('click', exportCsv);
   document.querySelector('#approvePayrollButton').addEventListener('click', () => void approvePayroll());
   document.querySelector('#closeManagerDetail').addEventListener('click', () => {

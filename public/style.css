@@ -338,3 +338,55 @@ footer { color: #7a847d; font-size: 11px; padding: 0 24px 25px; text-align: cent
   .sheet-mode, .topbar, .tabs, .close-bar { display: none !important; }
   .sheet-grid { border: 0; overflow: visible; }
 }
+
+/* ---------- Wydruki wypłat (A4 i rolka POS 80 mm) ---------- */
+#printArea { color: #000; font-family: Arial, "Segoe UI", sans-serif; left: -10000px; position: absolute; top: 0; width: 186mm; }
+#printArea.pp-pos { font-family: "Courier New", Consolas, monospace; font-size: 11.5px; font-weight: 700; padding: 3mm 4mm 0; width: 80mm; }
+.pp-doc { box-sizing: border-box; }
+.pp-header { border-bottom: 2px solid #000; margin-bottom: 8px; padding-bottom: 6px; }
+.pp-company { font-size: 12px; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; }
+.pp-title { font-size: 20px; margin: 2px 0 4px; }
+.pp-info, .pp-printed { font-size: 12px; }
+.pp-table { border-collapse: collapse; font-size: 12px; min-width: 0; width: 100%; }
+.pp-table th, .pp-table td { border: 1px solid #000; padding: 4px 5px; text-align: left; }
+.pp-table th { background: #e8e8e8; }
+.pp-table td:nth-child(n+4) { text-align: right; }
+.pp-list .pp-table td:last-child { min-width: 34mm; }
+.pp-total td { font-weight: 700; }
+.pp-footer { display: flex; justify-content: space-between; margin-top: 18px; }
+.pp-slip { border: 1px dashed #000; break-inside: avoid; margin-bottom: 5mm; padding: 4mm 5mm; page-break-inside: avoid; }
+.pp-a4 .pp-slip .pp-title { font-size: 16px; }
+.pp-a4 .pp-slip .pp-table td, .pp-a4 .pp-slip .pp-table th { padding: 2px 5px; }
+.pp-who { align-items: baseline; display: flex; font-size: 15px; gap: 10px; margin-bottom: 6px; }
+.pp-days td:nth-child(n+3) { text-align: right; }
+.pp-sums { margin: 8px 0 0 auto; max-width: 80mm; }
+.pp-sum-line, .pp-pos-line { display: flex; justify-content: space-between; gap: 6px; }
+.pp-strong { border-top: 1px solid #000; font-size: 1.15em; font-weight: 700; margin-top: 2px; padding-top: 2px; }
+.pp-paid { font-size: 12px; margin-top: 4px; }
+.pp-signs { display: flex; font-size: 12px; justify-content: space-between; margin-top: 16px; }
+.pp-empty { font-size: 13px; }
+/* rolka POS */
+.pp-pos .pp-header { border-bottom: 1px dashed #000; text-align: center; }
+.pp-pos .pp-title { font-size: 15px; }
+.pp-pos .pp-info, .pp-pos .pp-printed, .pp-pos .pp-paid { font-size: 10.5px; }
+.pp-pos .pp-table { font-size: 10.5px; }
+.pp-pos .pp-table th, .pp-pos .pp-table td { border: 0; border-bottom: 1px dotted #000; padding: 1px 0; }
+.pp-pos .pp-table th { background: none; color: #000; }
+.pp-pos .pp-footer, .pp-pos .pp-printed { color: #000; text-align: left; }
+.pp-pos .pp-table td:nth-child(n+2) { text-align: right; }
+.pp-pos .pp-slip { border: 0; margin: 0; padding: 2mm 0 6mm; page-break-after: always; break-after: page; }
+.pp-pos .pp-who { flex-direction: column; font-size: 12.5px; gap: 0; }
+.pp-pos .pp-sums { max-width: none; }
+.pp-pos .pp-signs { flex-direction: column; gap: 10px; }
+.pp-pos-item { border-bottom: 1px dashed #000; padding: 3px 0; }
+.pp-pos-sum { border-top: 2px solid #000; margin-top: 4px; padding-top: 3px; }
+.pp-pos .pp-footer { flex-direction: column; gap: 10px; }
+.print-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.payout-print-panel .selectors { align-items: end; display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+@media print {
+  body.printing-payroll { background: #fff; }
+  body.printing-payroll > *:not(#printArea) { display: none !important; }
+  body.printing-payroll #printArea, body.printing-payroll #printArea * { visibility: visible !important; }
+  body.printing-payroll #printArea { left: 0; position: static; }
+  body.printing-payroll #printArea.pp-a4 { width: auto; }
+}
