@@ -23,6 +23,8 @@
         <span class="divider">|</span>
         <span id="syncText">Lokalny zapis</span>
         <span id="userBadge" class="user-badge hidden"></span>
+        <button id="changePasswordButton" class="link-button hidden" type="button">Zmień hasło</button>
+        <button id="logoutButton" class="link-button hidden" type="button">Wyloguj</button>
       </div>
     </header>
 
@@ -41,6 +43,41 @@
           <button id="useServerButton" class="button secondary" type="button">Pobierz wersję serwera</button>
           <button id="keepLocalButton" class="button danger" type="button">Zachowaj lokalną i nadpisz po sprawdzeniu</button>
         </div>
+      </section>
+
+      <section id="loginView" class="auth-view hidden">
+        <form id="loginForm" class="panel auth-panel">
+          <h2>Logowanie</h2>
+          <p class="auth-hint">Punkt, menadżer, szef albo serwis.</p>
+          <label>Login
+            <input name="login" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+          </label>
+          <label>Hasło
+            <input name="password" type="password" autocomplete="current-password" required>
+          </label>
+          <label class="check-row"><input name="remember" type="checkbox"> Zapamiętaj to urządzenie (komputer punktu, 30 dni)</label>
+          <button class="button" type="submit">Zaloguj</button>
+          <p id="loginError" class="auth-error" role="alert"></p>
+        </form>
+      </section>
+
+      <section id="passwordView" class="auth-view hidden">
+        <form id="passwordForm" class="panel auth-panel">
+          <h2>Zmiana hasła</h2>
+          <p id="passwordHint" class="auth-hint">Ustaw własne hasło (co najmniej 8 znaków).</p>
+          <label>Obecne hasło
+            <input name="current" type="password" autocomplete="current-password" required>
+          </label>
+          <label>Nowe hasło
+            <input name="password" type="password" autocomplete="new-password" minlength="8" required>
+          </label>
+          <label>Powtórz nowe hasło
+            <input name="repeat" type="password" autocomplete="new-password" minlength="8" required>
+          </label>
+          <button class="button" type="submit">Zapisz hasło</button>
+          <button id="cancelPasswordButton" class="button secondary" type="button">Anuluj</button>
+          <p id="passwordError" class="auth-error" role="alert"></p>
+        </form>
       </section>
 
       <section id="pointView" data-view="point">
@@ -448,17 +485,18 @@
         <article id="accountsPanel" class="panel hidden">
           <div class="section-title">
             <span class="step">S</span>
-            <div><h3>Konta i dostęp</h3><p>Punkt widzi tylko swoją kartę; menadżer i serwis mają biuro i wszystkie punkty. Nowy adres dopisz też w Cloudflare Access.</p></div>
+            <div><h3>Konta i dostęp</h3><p>Punkt widzi tylko swoją kartę; menadżer, szef i serwis mają biuro i wszystkie punkty. Hasło nadane tutaj trzeba zmienić przy pierwszym logowaniu.</p></div>
           </div>
           <form id="accountForm" class="form">
             <div class="two-col">
-              <label>E-mail logowania
-                <input name="email" type="email" required autocomplete="off" placeholder="piatkowo@example.com">
+              <label>Login
+                <input name="email" required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="np. piatkowo">
               </label>
               <label>Rola
                 <select name="role" required>
                   <option value="punkt">Punkt</option>
                   <option value="menadzer">Menadżer</option>
+                  <option value="szef">Szef</option>
                   <option value="serwis">Serwis</option>
                 </select>
               </label>
@@ -467,6 +505,9 @@
               </label>
               <label>Opis
                 <input name="label" maxlength="120" placeholder="np. komputer na kuchni">
+              </label>
+              <label>Hasło tymczasowe (przy edycji puste = bez zmiany)
+                <input name="password" autocomplete="off" minlength="8" placeholder="min. 8 znaków">
               </label>
             </div>
             <button class="button" type="submit">Zapisz konto</button>

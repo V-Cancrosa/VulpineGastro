@@ -70,7 +70,9 @@ export function createAppServer({
   ownerEmails = (process.env.OWNER_EMAILS || 'vulpescancrosa@gmail.com').split(','),
   // Serwer lokalny nie ma logowania: każde żądanie wykonuje się jako jedno konto
   // (domyślnie właściciel). Na Cloudflare tożsamość daje Cloudflare Access.
-  resolveUser = async () => ({ email: process.env.VULPINE_LOCAL_USER || ownerEmails[0] }),
+  // VULPINE_LOCAL_USER=- wyłącza to i wymaga logowania loginem i hasłem.
+  resolveUser = async () => (process.env.VULPINE_LOCAL_USER === '-' ? null
+    : { email: process.env.VULPINE_LOCAL_USER || ownerEmails[0] }),
 } = {}) {
   const tlsKeyFile = process.env.TLS_KEY_FILE;
   const tlsCertFile = process.env.TLS_CERT_FILE;

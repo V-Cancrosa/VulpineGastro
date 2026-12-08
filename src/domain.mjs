@@ -3,8 +3,8 @@ import { validateSheetFields } from '../public/sheet-model.js';
 export const LOCATIONS = [
   { id: 'location-1', name: 'Piątkowo' },
   { id: 'location-2', name: 'Rataje' },
-  { id: 'location-3', name: 'Punkt 3' },
-  { id: 'location-4', name: 'Punkt 4' },
+  { id: 'location-3', name: 'Górki' },
+  { id: 'location-4', name: 'Przeźmierowo' },
 ];
 
 export const ROLES = ['kucharz', 'pomoc', 'kierowca'];

@@ -125,3 +125,50 @@ test('weryfikator Cloudflare Access przyjmuje tylko poprawnie podpisany token', 
   assert.equal(await verify(tampered), null);
   assert.equal(await verify('nie-token'), null);
 });
+
+test('logowanie loginem i hasłem: hasło tymczasowe, zmiana, wylogowanie, blokada', async (t) => {
+  const api = await startServer(t);
+  const put = await api('/api/users/gorki', OWNER, {
+    method: 'PUT', body: JSON.stringify({ role: 'punkt', locationId: 'location-3', password: 'tymczasowe-1' }),
+  });
+  assert.equal(put.status, 200);
+  assert.equal((await put.json()).user.mustChange, true);
+  await api('/api/users/szef1', OWNER, { method: 'PUT', body: JSON.stringify({ role: 'szef', password: 'szef-haslo-1' }) });
+
+  const loginAs = (login, password, remember = false) => api('/api/login', null, {
+    method: 'POST', body: JSON.stringify({ login, password, remember }),
+  });
+  assert.equal((await loginAs('gorki', 'zle-haslo')).status, 401);
+  const ok = await loginAs('Gorki', 'tymczasowe-1', true);
+  assert.equal(ok.status, 200);
+  const cookieHeader = ok.headers.get('set-cookie');
+  assert.match(cookieHeader, /vg_session=.+HttpOnly.+SameSite=Strict.+Max-Age=2592000/);
+  const cookie = cookieHeader.split(';')[0];
+  const withSession = (path, init = {}) => api(path, null, { ...init, headers: { cookie } });
+
+  const config = await (await withSession('/api/config')).json();
+  assert.equal(config.user.role, 'punkt');
+  assert.equal(config.user.mustChange, true);
+  assert.deepEqual(config.locations.map((l) => l.name), ['Górki']);
+  assert.equal((await withSession('/api/cards?from=2026-11-16&to=2026-11-22')).status, 403);
+
+  assert.equal((await withSession('/api/password', { method: 'POST', body: JSON.stringify({ current: 'x', password: 'nowe-haslo-123' }) })).status, 400);
+  assert.equal((await withSession('/api/password', { method: 'POST', body: JSON.stringify({ current: 'tymczasowe-1', password: 'krotkie' }) })).status, 400);
+  assert.equal((await withSession('/api/password', { method: 'POST', body: JSON.stringify({ current: 'tymczasowe-1', password: 'nowe-haslo-123' }) })).status, 200);
+  assert.equal((await withSession('/api/cards?from=2026-11-16&to=2026-11-22')).status, 200);
+  assert.equal((await loginAs('gorki', 'tymczasowe-1')).status, 401);
+  const short = await loginAs('gorki', 'nowe-haslo-123');
+  assert.doesNotMatch(short.headers.get('set-cookie'), /Max-Age/);
+
+  // szef ma biuro i konta
+  const boss = (await loginAs('szef1', 'szef-haslo-1')).headers.get('set-cookie').split(';')[0];
+  const bossConfig = await (await api('/api/config', null, { headers: { cookie: boss } })).json();
+  assert.equal(bossConfig.user.role, 'szef');
+  assert.equal(bossConfig.locations.length, 4);
+
+  assert.equal((await withSession('/api/logout', { method: 'POST' })).status, 200);
+  assert.equal((await withSession('/api/config')).status, 401);
+
+  for (let i = 0; i < 5; i += 1) await loginAs('gorki', 'zle');
+  assert.equal((await loginAs('gorki', 'nowe-haslo-123')).status, 429);
+});

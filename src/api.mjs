@@ -2,6 +2,7 @@
 // Używane przez serwer Node (src/server.mjs) i Cloudflare Worker (src/worker.mjs).
 import { seedDemoDirectory } from './demo-directory.mjs';
 import { isUniqueViolation } from './db.mjs';
+import { hashPassword, randomToken, sha256, verifyPassword } from './passwords.mjs';
 import { buildWeeklyReport, LOCATIONS, roundMoney, validateCard } from './domain.mjs';
 
 const MAX_BODY_BYTES = 1_000_000;
@@ -90,22 +91,54 @@ function employeeKey(employee) {
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const LOGIN_PATTERN = /^[a-z0-9][a-z0-9._@+-]{2,63}$/;
+const SESSION_COOKIE = 'vg_session';
+const SESSION_LONG_MS = 30 * 24 * 60 * 60 * 1000; // „zapamiętaj to urządzenie” (komputer punktu)
+const SESSION_SHORT_MS = 12 * 60 * 60 * 1000;
+const MAX_FAILED_LOGINS = 5;
+const LOCK_MS = 15 * 60 * 1000;
+const MIN_PASSWORD = 8;
+
 export const ROLES = {
   punkt: 'Punkt',
   menadzer: 'Menadżer',
+  szef: 'Szef',
   serwis: 'Serwis',
 };
 
 function isOffice(user) {
-  return user.role === 'menadzer' || user.role === 'serwis';
+  return user.role === 'menadzer' || user.role === 'szef' || user.role === 'serwis';
 }
 
 function requireOffice(user) {
-  if (!isOffice(user)) throw new HttpError(403, 'Ta funkcja jest dostępna tylko dla biura (menadżer, serwis).');
+  if (!isOffice(user)) throw new HttpError(403, 'Ta funkcja jest dostępna tylko dla biura (menadżer, szef, serwis).');
 }
 
 function requireService(user) {
-  if (user.role !== 'serwis') throw new HttpError(403, 'Konta może zmieniać tylko serwis.');
+  if (user.role !== 'serwis' && user.role !== 'szef') throw new HttpError(403, 'Konta mogą zmieniać tylko szef i serwis.');
+}
+
+function readCookie(request, name) {
+  const match = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(request.headers.get('cookie') || '');
+  return match ? decodeURIComponent(match[1]) : '';
+}
+
+function sessionCookie(request, token, maxAgeMs) {
+  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
+  const age = maxAgeMs === null ? '' : `; Max-Age=${Math.floor(maxAgeMs / 1000)}`;
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict${secure}${age}`;
+}
+
+function withCookie(response, cookie) {
+  response.headers.append('Set-Cookie', cookie);
+  return response;
+}
+
+function validNewPassword(password) {
+  if (typeof password !== 'string' || password.length < MIN_PASSWORD || password.length > 200) {
+    throw new HttpError(400, `Hasło musi mieć co najmniej ${MIN_PASSWORD} znaków.`);
+  }
+  return password;
 }
 
 function requireLocation(user, locationId) {
@@ -122,6 +155,8 @@ function publicUser(row) {
     label: row.label ?? '',
     createdAt: row.created_at ?? null,
     createdBy: row.created_by ?? null,
+    mustChange: Boolean(row.must_change),
+    hasPassword: Boolean(row.password_hash),
   };
 }
 
@@ -209,8 +244,73 @@ export function createApi({
 
   async function currentUser(email) {
     if (owners.has(email)) return { email, role: 'serwis', locationId: null, label: 'Właściciel', owner: true };
-    const row = await db.get('SELECT email, role, location_id, label FROM users WHERE email = ?', email);
+    const row = await db.get('SELECT email, role, location_id, label, must_change, password_hash FROM users WHERE email = ?', email);
     return row ? { ...publicUser(row), owner: false } : null;
+  }
+
+  async function sessionLogin(request) {
+    const token = readCookie(request, SESSION_COOKIE);
+    if (!token) return null;
+    const row = await db.get('SELECT login, expires_at FROM sessions WHERE token_hash = ?', await sha256(token));
+    if (!row || row.expires_at < new Date().toISOString()) return null;
+    return row.login;
+  }
+
+  async function login(request) {
+    const body = await readJsonObject(request);
+    const loginName = typeof body.login === 'string' ? body.login.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const now = new Date();
+    const row = loginName ? await db.get(
+      'SELECT email, password_hash, failed_logins, locked_until FROM users WHERE email = ?', loginName) : null;
+    if (row?.locked_until && row.locked_until > now.toISOString()) {
+      throw new HttpError(429, 'Za dużo nieudanych prób. Spróbuj ponownie za kilkanaście minut.');
+    }
+    const ok = row?.password_hash ? await verifyPassword(password, row.password_hash) : false;
+    if (!ok) {
+      if (row) {
+        const failed = Number(row.failed_logins) + 1;
+        await db.run('UPDATE users SET failed_logins = ?, locked_until = ? WHERE email = ?',
+          failed >= MAX_FAILED_LOGINS ? 0 : failed,
+          failed >= MAX_FAILED_LOGINS ? new Date(now.getTime() + LOCK_MS).toISOString() : null,
+          loginName);
+      }
+      throw new HttpError(401, 'Nieprawidłowy login lub hasło.');
+    }
+    const remember = body.remember === true;
+    const lifetime = remember ? SESSION_LONG_MS : SESSION_SHORT_MS;
+    const token = randomToken();
+    await db.batch([
+      ['UPDATE users SET failed_logins = 0, locked_until = NULL WHERE email = ?', [loginName]],
+      ['DELETE FROM sessions WHERE expires_at < ?', [now.toISOString()]],
+      ['INSERT INTO sessions (token_hash, login, created_at, expires_at) VALUES (?, ?, ?, ?)',
+        [await sha256(token), loginName, now.toISOString(), new Date(now.getTime() + lifetime).toISOString()]],
+    ]);
+    return withCookie(json(200, { ok: true }), sessionCookie(request, token, remember ? lifetime : null));
+  }
+
+  async function logout(request) {
+    const token = readCookie(request, SESSION_COOKIE);
+    if (token) await db.run('DELETE FROM sessions WHERE token_hash = ?', await sha256(token));
+    return withCookie(json(200, { ok: true }), sessionCookie(request, '', 0));
+  }
+
+  async function changePassword(request, user) {
+    if (user.owner) throw new HttpError(409, 'Konto właściciela loguje się przez Cloudflare Access.');
+    const body = await readJsonObject(request);
+    const row = await db.get('SELECT password_hash FROM users WHERE email = ?', user.email);
+    if (!row?.password_hash || !await verifyPassword(String(body.current ?? ''), row.password_hash)) {
+      throw new HttpError(400, 'Obecne hasło jest nieprawidłowe.');
+    }
+    const next = validNewPassword(body.password);
+    if (next === body.current) throw new HttpError(400, 'Nowe hasło musi się różnić od obecnego.');
+    const token = readCookie(request, SESSION_COOKIE);
+    await db.batch([
+      ['UPDATE users SET password_hash = ?, must_change = 0 WHERE email = ?', [await hashPassword(next), user.email]],
+      // wylogowanie z innych urządzeń, bieżąca sesja zostaje
+      ['DELETE FROM sessions WHERE login = ? AND token_hash != ?', [user.email, token ? await sha256(token) : '']],
+    ]);
+    return json(200, { ok: true });
   }
 
   async function route(request, url, user) {
@@ -547,7 +647,7 @@ export function createApi({
 
     if (pathname === '/api/users' && method === 'GET') {
       requireService(user);
-      const rows = await db.all('SELECT email, role, location_id, label, created_at, created_by FROM users ORDER BY role, location_id, email');
+      const rows = await db.all('SELECT email, role, location_id, label, created_at, created_by, must_change, password_hash FROM users ORDER BY role, location_id, email');
       return json(200, {
         owners: [...owners],
         users: rows.map(publicUser),
@@ -559,20 +659,31 @@ export function createApi({
       requireService(user);
       const email = decodeURIComponent(userPath[1]).trim().toLowerCase();
       const body = await readJsonObject(request);
-      if (!EMAIL_PATTERN.test(email) || email.length > 200) throw new HttpError(400, 'Podaj prawidłowy adres e-mail.');
+      if (!LOGIN_PATTERN.test(email)) {
+        throw new HttpError(400, 'Login: 3–64 znaki, małe litery, cyfry oraz . _ - @ + (np. piatkowo albo adres e-mail).');
+      }
       if (owners.has(email)) throw new HttpError(409, 'To konto właściciela — ma stały dostęp serwisu.');
-      if (!Object.hasOwn(ROLES, body.role)) throw new HttpError(400, 'Wybierz rolę: punkt, menadżer albo serwis.');
+      if (!Object.hasOwn(ROLES, body.role)) throw new HttpError(400, 'Wybierz rolę: punkt, menadżer, szef albo serwis.');
       const locationId = body.role === 'punkt' ? body.locationId : null;
       if (body.role === 'punkt' && !LOCATIONS.some((location) => location.id === locationId)) {
         throw new HttpError(400, 'Konto punktu musi mieć wybrany punkt.');
       }
       const label = typeof body.label === 'string' ? body.label.trim().slice(0, 120) : '';
-      await db.run(`
+      const statements = [[`
         INSERT INTO users (email, role, location_id, label, created_at, created_by)
         VALUES (?, ?, ?, ?, ?, ?)
         ON CONFLICT(email) DO UPDATE SET role = excluded.role, location_id = excluded.location_id, label = excluded.label`,
-      email, body.role, locationId, label, new Date().toISOString(), user.email);
-      const row = await db.get('SELECT email, role, location_id, label, created_at, created_by FROM users WHERE email = ?', email);
+      [email, body.role, locationId, label, new Date().toISOString(), user.email]]];
+      if (body.password !== undefined && body.password !== '') {
+        // Hasło ustawione przez szefa/serwis jest tymczasowe: przy logowaniu trzeba je zmienić.
+        const passwordHash = await hashPassword(validNewPassword(body.password));
+        statements.push(
+          ['UPDATE users SET password_hash = ?, must_change = 1, failed_logins = 0, locked_until = NULL WHERE email = ?', [passwordHash, email]],
+          ['DELETE FROM sessions WHERE login = ?', [email]],
+        );
+      }
+      await db.batch(statements);
+      const row = await db.get('SELECT email, role, location_id, label, created_at, created_by, must_change, password_hash FROM users WHERE email = ?', email);
       return json(200, { user: publicUser(row) });
     }
 
@@ -580,7 +691,10 @@ export function createApi({
       requireService(user);
       const email = decodeURIComponent(userPath[1]).trim().toLowerCase();
       if (email === user.email) throw new HttpError(409, 'Nie można usunąć własnego konta.');
-      const result = await db.run('DELETE FROM users WHERE email = ?', email);
+      const [result] = await db.batch([
+        ['DELETE FROM users WHERE email = ?', [email]],
+        ['DELETE FROM sessions WHERE login = ?', [email]],
+      ]);
       if (!result.changes) throw new HttpError(404, 'Nie znaleziono konta.');
       return json(200, { deleted: email });
     }
@@ -598,8 +712,11 @@ export function createApi({
         if (request.method === 'GET' && url.pathname === '/api/health') {
           return json(200, { ok: true, serverTime: new Date().toISOString() });
         }
-        const identity = await resolveUser(request);
-        if (!identity?.email) throw new HttpError(401, 'Brak zalogowanego użytkownika. Zaloguj się przez Cloudflare Access.');
+        if (request.method === 'POST' && url.pathname === '/api/login') return await login(request);
+        if (request.method === 'POST' && url.pathname === '/api/logout') return await logout(request);
+        const session = await sessionLogin(request);
+        const identity = session ? { email: session } : await resolveUser(request);
+        if (!identity?.email) return json(401, { error: 'Zaloguj się.', code: 'login' });
         const email = identity.email.trim().toLowerCase();
         const user = await currentUser(email);
         if (!user) {
@@ -608,6 +725,11 @@ export function createApi({
             email,
             code: 'no-role',
           });
+        }
+        user.viaSession = Boolean(session);
+        if (request.method === 'POST' && url.pathname === '/api/password') return await changePassword(request, user);
+        if (user.mustChange && user.viaSession && url.pathname !== '/api/config') {
+          return json(403, { error: 'Najpierw zmień hasło tymczasowe.', code: 'must-change' });
         }
         await ensureSeeded();
         return await route(request, url, user);

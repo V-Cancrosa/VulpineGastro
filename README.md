@@ -26,10 +26,9 @@ npx.cmd wrangler deploy
 
 Albo automatycznie: w panelu Cloudflare → Workers & Pages → `vulpinegastro` → Settings → Build połącz repozytorium GitHub; każdy merge do `main` wdraża nową wersję.
 
-**Dostęp dla punktów i biura** ma dwa kroki:
+**Logowanie** odbywa się w samej aplikacji: login i hasło. Konta zakłada szef albo serwis w zakładce Biuro / menadżer → **Konta i dostęp**. Hasło nadane tam jest tymczasowe: przy pierwszym logowaniu trzeba ustawić własne (min. 8 znaków). Na komputerze punktu zaznacz „Zapamiętaj to urządzenie” — sesja trwa wtedy 30 dni, bez zaznaczenia 12 godzin. Po 5 błędnych hasłach konto blokuje się na 15 minut.
 
-1. Cloudflare Zero Trust → Access → Applications → „VulpineGastro – Karta Dnia” → Policies: dopisz adres e-mail (lub grupę). To wpuszcza na stronę; logowanie kodem z e-maila albo kontem Google.
-2. W aplikacji: Biuro / menadżer → **Konta i dostęp** (widzi tylko serwis): ten sam e-mail z rolą i, dla punktu, wybranym punktem. Bez roli aplikacja pokazuje „Brak dostępu”.
+Cloudflare Access jest ustawiony na przepuszczanie (bypass) — ekran logowania to ekran aplikacji. Konto właściciela z `OWNER_EMAILS` działa dodatkowo przez token Access, jeśli Access zostanie znów włączony dla domeny.
 
 ## Role
 
@@ -37,13 +36,10 @@ Albo automatycznie: w panelu Cloudflare → Workers & Pages → `vulpinegastro` 
 |---|---|
 | Punkt | tylko Kartę Dnia swojego punktu i jej grafik; bez zakładki biura (API odrzuca inne punkty i funkcje biura) |
 | Menadżer | wszystkie punkty i biuro: grafik, tygodniówka, wypłaty, katalog |
-| Serwis | to co menadżer + zarządzanie kontami |
+| Szef | wszystko: biuro, wszystkie punkty i zarządzanie kontami |
+| Serwis | wszystko: biuro, wszystkie punkty i zarządzanie kontami |
 
-Konta z `OWNER_EMAILS` (w `wrangler.jsonc`) mają zawsze rolę serwisu i nie da się ich zmienić w aplikacji. Worker ustala tożsamość wyłącznie z tokenu Cloudflare Access (`Cf-Access-Jwt-Assertion`), sprawdzając podpis kluczami zespołu (`ACCESS_TEAM_DOMAIN`) i odbiorcę (`ACCESS_AUD`).
-
-Na komputerze punktu zaloguj się kontem punktu; menadżer i serwis mogą zalogować się na tym samym komputerze (po wylogowaniu: `https://vulpinegastro.vulpescancrosa.workers.dev/cdn-cgi/access/logout`) albo zdalnie.
-
-Różnice względem serwera lokalnego: zamiast podglądu na żywo (SSE) aplikacja odświeża dane co 20 s; wysyłka e-mail o grafiku nie jest jeszcze podłączona (wiadomości czekają w kolejce widocznej u menadżera).
+Na komputerze punktu menadżer, szef albo serwis może się zalogować przyciskiem „Wyloguj” → własne konto, a potem z powrotem zalogować punkt.
 
 ## Uruchomienie lokalne
 
@@ -65,7 +61,7 @@ Otwórz `http://localhost:4173`. Nie otwieraj `public\index.html` bezpośrednio 
 | `TLS_KEY_FILE`, `TLS_CERT_FILE` | — | HTTPS bezpośrednio w Node (oba naraz) |
 | `MANAGER_EMAIL` | `vulpescancrosa@gmail.com` | odbiorca powiadomień o grafiku |
 | `OWNER_EMAILS` | `vulpescancrosa@gmail.com` | konta serwisu z pełnym dostępem (po przecinku) |
-| `VULPINE_LOCAL_USER` | pierwszy z `OWNER_EMAILS` | jako kto działa serwer lokalny (nie ma logowania) — np. adres konta punktu do sprawdzenia jego widoku |
+| `VULPINE_LOCAL_USER` | pierwszy z `OWNER_EMAILS` | jako kto działa serwer lokalny bez logowania; `-` włącza ekran logowania loginem i hasłem |
 | `SMTP_*` | — | wysyłka e-mail, patrz niżej |
 
 Instalacja PWA na stanowiskach wymaga HTTPS (wyjątek: `localhost`) — przez `TLS_*` albo reverse proxy / Cloudflare z zaufanym certyfikatem.
@@ -134,6 +130,7 @@ npm.cmd start
 src/
   api.mjs             API (Request → Response), wspólne dla Node i Cloudflare; role i uprawnienia
   auth.mjs            weryfikacja tokenu Cloudflare Access
+  passwords.mjs       hasła (PBKDF2) i tokeny sesji
   db.mjs              schemat bazy i adaptery node:sqlite / D1
   worker.mjs          Cloudflare Worker (D1 + Static Assets)
   server.mjs          lokalny serwer Node (pliki, API, podgląd na żywo SSE)
@@ -151,15 +148,15 @@ test/                 testy node --test
 narzedzia/            osobne narzędzia niezwiązane z aplikacją (Dyrygent Dysków)
 ```
 
-API (JSON): `GET /api/config`, `GET|PUT /api/cards/:punkt/:data`, `GET /api/cards?from&to`, `GET|POST /api/schedules`, `GET /api/notifications`, `POST /api/notifications/:id/retry`, `GET|POST /api/payroll-approvals`, `GET|POST /api/payouts`, `PUT /api/employees/:id`, `GET /api/users`, `PUT|DELETE /api/users/:email`, `GET /api/events` (SSE).
+API (JSON): `GET /api/config`, `GET|PUT /api/cards/:punkt/:data`, `GET /api/cards?from&to`, `GET|POST /api/schedules`, `GET /api/notifications`, `POST /api/notifications/:id/retry`, `GET|POST /api/payroll-approvals`, `GET|POST /api/payouts`, `PUT /api/employees/:id`, `POST /api/login`, `POST /api/logout`, `POST /api/password`, `GET /api/users`, `PUT|DELETE /api/users/:login`, `GET /api/events` (SSE).
 
 ## Ograniczenia
 
-- adres konta trzeba dopisać w dwóch miejscach (Access i panel Konta); zatwierdzenie tygodniówki nadal zapisuje wpisane nazwisko, nie zalogowane konto,
-- serwer lokalny nie ma logowania — działa jako jedno konto (`VULPINE_LOCAL_USER`),
+- zatwierdzenie tygodniówki nadal zapisuje wpisane nazwisko, nie zalogowane konto,
+- brak resetu hasła e-mailem — zapomniane hasło ustawia na nowo szef albo serwis,
 - na Cloudflare brak wysyłki e-mail (kolejka czeka) i podglądu na żywo (jest odświeżanie co 20 s),
 - brak kopii zapasowych i polityki retencji bazy,
-- punkty 3 i 4 bez nazw; katalog pracowników i aut jest demonstracyjny,
+- katalog pracowników i aut jest demonstracyjny,
 - Stan MAX w spisie jest wspólny dla punktów (mechanizm nadpisań per punkt jest w `sheet-model.js`, bez UI),
 - wygląd karty będzie dopasowany do układu arkusza w kolejnym etapie,
 - kolejne etapy łańcucha z arkuszy: tygodniowa karta rozliczeniowa (kadry dzień po dniu, kwitki dla kierowców do druku) i arkusz szefów.

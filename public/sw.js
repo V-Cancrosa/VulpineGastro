@@ -1,7 +1,7 @@
 // Service worker: najpierw sieć, w razie braku połączenia kopia z pamięci podręcznej.
 // Dzięki temu po aktualizacji aplikacji stanowiska od razu dostają nową wersję,
 // a offline nadal działają na ostatniej pobranej.
-const CACHE_NAME = 'vulpine-pizza-shell-v10';
+const CACHE_NAME = 'vulpine-pizza-shell-v11';
 const APP_SHELL = [
   '/', '/index.html', '/style.css', '/app.js', '/format.js', '/sheet-model.js', '/sheet-ui.js', '/accounts-ui.js',
   '/manifest.webmanifest', '/favicon.svg', '/icon-192.png', '/icon-512.png',

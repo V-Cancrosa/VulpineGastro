@@ -2,7 +2,113 @@
 // Samo dodanie konta tutaj nadaje rolę w aplikacji; adres musi też przejść
 // przez Cloudflare Access (lista e-maili w polityce aplikacji).
 
-const ROLE_LABELS = { punkt: 'Punkt', menadzer: 'Menadżer', serwis: 'Serwis' };
+const ROLE_LABELS = { punkt: 'Punkt', menadzer: 'Menadżer', szef: 'Szef', serwis: 'Serwis' };
+const canManageAccounts = (user) => user?.role === 'serwis' || user?.role === 'szef';
+
+function hideMainViews() {
+  for (const selector of ['#pointView', '#managerView', '.tabs', '#syncAlert']) {
+    document.querySelector(selector)?.classList.add('hidden');
+  }
+}
+
+/** Ekran logowania (gdy serwer odpowie 401). */
+export function showLogin() {
+  hideMainViews();
+  const view = document.querySelector('#loginView');
+  const form = document.querySelector('#loginForm');
+  const error = document.querySelector('#loginError');
+  view.classList.remove('hidden');
+  form.elements.login.focus();
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    error.textContent = '';
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      const response = await fetch('/api/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          login: form.elements.login.value,
+          password: form.elements.password.value,
+          remember: form.elements.remember.checked,
+        }),
+      });
+      const result = await readJson(response);
+      if (!response.ok) {
+        error.textContent = result.error || 'Nie udało się zalogować.';
+        return;
+      }
+      window.location.reload();
+    } catch {
+      error.textContent = 'Brak połączenia z serwerem.';
+    } finally {
+      button.disabled = false;
+    }
+  });
+}
+
+/** Formularz zmiany hasła; `mandatory` = hasło tymczasowe, bez możliwości pominięcia. */
+export function showPasswordChange(mandatory) {
+  const view = document.querySelector('#passwordView');
+  const form = document.querySelector('#passwordForm');
+  const error = document.querySelector('#passwordError');
+  const cancel = document.querySelector('#cancelPasswordButton');
+  if (mandatory) {
+    hideMainViews();
+    document.querySelector('#passwordHint').textContent = 'Masz hasło tymczasowe. Ustaw własne (co najmniej 8 znaków), żeby przejść dalej.';
+  } else {
+    for (const selector of ['#pointView', '#managerView']) document.querySelector(selector)?.classList.add('hidden');
+  }
+  cancel.classList.toggle('hidden', mandatory);
+  view.classList.remove('hidden');
+  form.elements.current.focus();
+  if (form.dataset.ready) return;
+  form.dataset.ready = '1';
+  cancel.addEventListener('click', () => window.location.reload());
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    error.textContent = '';
+    if (form.elements.password.value !== form.elements.repeat.value) {
+      error.textContent = 'Nowe hasła nie są takie same.';
+      return;
+    }
+    const response = await fetch('/api/password', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ current: form.elements.current.value, password: form.elements.password.value }),
+    });
+    const result = await readJson(response);
+    if (!response.ok) {
+      error.textContent = result.error || 'Nie udało się zmienić hasła.';
+      return;
+    }
+    window.location.reload();
+  });
+}
+
+/** Przyciski „Zmień hasło” i „Wyloguj” w nagłówku. */
+export function setUpSessionControls(config) {
+  const user = config.user;
+  const badge = document.querySelector('#userBadge');
+  if (badge && user) {
+    badge.textContent = `${user.email} · ${roleLabel(user)}${user.role === 'punkt' ? ` ${config.locations[0]?.name ?? ''}` : ''}`;
+    badge.classList.remove('hidden');
+  }
+  const viaSession = Boolean(user?.viaSession);
+  const logout = document.querySelector('#logoutButton');
+  const change = document.querySelector('#changePasswordButton');
+  logout?.classList.toggle('hidden', !viaSession);
+  change?.classList.toggle('hidden', !viaSession);
+  logout?.addEventListener('click', async () => {
+    try {
+      await fetch('/api/logout', { method: 'POST' });
+    } finally {
+      window.location.reload();
+    }
+  });
+  change?.addEventListener('click', () => showPasswordChange(false));
+}
 
 function node(tag, className, text) {
   const element = document.createElement(tag);
@@ -26,21 +132,16 @@ export function roleLabel(user) {
 /** Ustawia widok zależnie od roli zalogowanego konta. */
 export function applyUserRole(config) {
   const user = config.user;
-  const badge = document.querySelector('#userBadge');
-  if (badge) {
-    badge.textContent = user ? `${user.email} · ${roleLabel(user)}${user.role === 'punkt' ? ` ${config.locations[0]?.name ?? ''}` : ''}` : '';
-    badge.classList.toggle('hidden', !user);
-  }
   const isPoint = user?.role === 'punkt';
   document.querySelector('.tab[data-tab="manager"]')?.classList.toggle('hidden', isPoint);
   const locationSelect = document.querySelector('#locationSelect');
   if (locationSelect) locationSelect.disabled = isPoint;
-  document.querySelector('#accountsPanel')?.classList.toggle('hidden', user?.role !== 'serwis');
+  document.querySelector('#accountsPanel')?.classList.toggle('hidden', !canManageAccounts(user));
 }
 
 export function setUpAccounts(config) {
   const panel = document.querySelector('#accountsPanel');
-  if (!panel || config.user?.role !== 'serwis') return { refresh: async () => {} };
+  if (!panel || !canManageAccounts(config.user)) return { refresh: async () => {} };
   const form = panel.querySelector('#accountForm');
   const body = panel.querySelector('#accountsBody');
   const notice = panel.querySelector('#accountsNotice');
@@ -75,7 +176,8 @@ export function setUpAccounts(config) {
     }
     for (const user of result.users) {
       const row = document.createElement('tr');
-      for (const text of [user.email, roleLabel(user), user.role === 'punkt' ? locationName(user.locationId) : 'wszystkie', user.label || '—']) {
+      const password = !user.hasPassword ? 'bez hasła' : user.mustChange ? 'tymczasowe' : 'ustawione';
+      for (const text of [user.email, roleLabel(user), user.role === 'punkt' ? locationName(user.locationId) : 'wszystkie', `${user.label || '—'} · hasło: ${password}`]) {
         row.append(node('td', '', text));
       }
       const actions = node('td');
@@ -86,6 +188,7 @@ export function setUpAccounts(config) {
         form.elements.role.value = user.role;
         form.elements.locationId.value = user.locationId || config.locations[0]?.id || '';
         form.elements.label.value = user.label;
+        form.elements.password.value = '';
         syncLocationField();
         form.elements.email.focus();
       });
@@ -118,6 +221,7 @@ export function setUpAccounts(config) {
         role: form.elements.role.value,
         locationId: form.elements.locationId.value,
         label: form.elements.label.value,
+        password: form.elements.password.value,
       }),
     });
     const result = await readJson(response);
@@ -125,7 +229,9 @@ export function setUpAccounts(config) {
       notice.textContent = result.error || 'Nie udało się zapisać konta.';
       return;
     }
-    notice.textContent = `Zapisano ${email}. Pamiętaj: adres musi też być w polityce Cloudflare Access.`;
+    notice.textContent = form.elements.password.value
+      ? `Zapisano ${email}. Hasło tymczasowe trzeba zmienić przy pierwszym logowaniu.`
+      : `Zapisano ${email}.`;
     form.reset();
     syncLocationField();
     await refresh();

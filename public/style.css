@@ -268,3 +268,15 @@ footer { color: #7a847d; font-size: 11px; padding: 0 24px 25px; text-align: cent
 .sheet-order-list { columns: 2; font-size: 13px; margin: 0; padding-left: 18px; }
 @media (max-width: 760px) { .sheet-order-list { columns: 1; } }
 .user-badge { border-left: 1px solid var(--line); padding-left: 10px; margin-left: 4px; font-weight: 600; }
+.link-button { background: none; border: 1px solid rgba(255,255,255,.35); border-radius: 6px; color: #e2e8e3; font-size: 12px; padding: 4px 9px; }
+.link-button:hover { background: rgba(255,255,255,.12); }
+.auth-view { display: flex; justify-content: center; padding: 48px 16px; }
+.auth-panel { display: grid; gap: 12px; max-width: 380px; width: 100%; }
+.auth-panel h2 { margin: 0; }
+.auth-panel label { display: grid; font-size: 13px; gap: 4px; }
+.auth-panel input:not([type="checkbox"]) { border: 1px solid var(--line); border-radius: 6px; padding: 9px 10px; }
+.auth-panel .check-row { align-items: center; display: flex; gap: 8px; }
+.auth-hint { color: var(--muted); font-size: 13px; margin: 0; }
+.auth-error { color: var(--red); font-size: 13px; margin: 0; min-height: 18px; }
+.auth-panel .button { background: var(--green); border: 0; border-radius: 6px; color: white; font-weight: 600; padding: 10px; }
+.auth-panel .button.secondary { background: white; border: 1px solid var(--line); color: var(--ink); }

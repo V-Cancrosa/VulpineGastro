@@ -79,14 +79,26 @@ export const SCHEMA = [
     approval_id INTEGER NOT NULL,
     UNIQUE (week_start, employee_key)
   )`,
+  // Konta aplikacji. Kolumna email przechowuje login (adres e-mail albo np. „piatkowo”).
   `CREATE TABLE IF NOT EXISTS users (
     email TEXT PRIMARY KEY,
-    role TEXT NOT NULL CHECK (role IN ('punkt', 'menadzer', 'serwis')),
+    role TEXT NOT NULL CHECK (role IN ('punkt', 'menadzer', 'szef', 'serwis')),
     location_id TEXT,
     label TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
-    created_by TEXT NOT NULL
+    created_by TEXT NOT NULL,
+    password_hash TEXT NOT NULL DEFAULT '',
+    must_change INTEGER NOT NULL DEFAULT 0,
+    failed_logins INTEGER NOT NULL DEFAULT 0,
+    locked_until TEXT
   )`,
+  `CREATE TABLE IF NOT EXISTS sessions (
+    token_hash TEXT PRIMARY KEY,
+    login TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS sessions_login ON sessions (login)`,
 ];
 
 export function isUniqueViolation(error) {

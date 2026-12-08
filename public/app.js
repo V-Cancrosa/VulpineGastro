@@ -8,14 +8,14 @@ import {
   parseTime24,
 } from './format.js';
 import { renderSheetSections, setUpSheetSections } from './sheet-ui.js';
-import { applyUserRole, setUpAccounts } from './accounts-ui.js';
+import { applyUserRole, setUpAccounts, setUpSessionControls, showLogin, showPasswordChange } from './accounts-ui.js';
 import { doughSummary, driverBalance, mileage, orderList, virtualCash } from './sheet-model.js';
 
 const LOCATIONS = [
   { id: 'location-1', name: 'Piątkowo' },
   { id: 'location-2', name: 'Rataje' },
-  { id: 'location-3', name: 'Punkt 3' },
-  { id: 'location-4', name: 'Punkt 4' },
+  { id: 'location-3', name: 'Górki' },
+  { id: 'location-4', name: 'Przeźmierowo' },
 ];
 let serverConfig = {
   locations: LOCATIONS,
@@ -587,7 +587,7 @@ async function loadDirectory() {
     if (response.status === 401 || response.status === 403) {
       // Konto bez roli albo wylogowane: nie pokazujemy danych z poprzedniej sesji.
       await dbPutMany({ directory: { id: 'main', locations: [], vehicles: [], employees: [] } });
-      throw Object.assign(new Error(config.error || 'Brak dostępu do aplikacji.'), { accessDenied: true });
+      throw Object.assign(new Error(config.error || 'Brak dostępu do aplikacji.'), { accessDenied: true, code: config.code });
     }
     if (!response.ok) throw new Error(config.error || `Nie udało się pobrać katalogu (${response.status}).`);
     if (!Array.isArray(config.locations) || !Array.isArray(config.vehicles) || !Array.isArray(config.employees)) {
@@ -1774,6 +1774,11 @@ async function start() {
   }
   await databasePromise;
   await loadDirectory();
+  setUpSessionControls(serverConfig);
+  if (serverConfig.user?.mustChange && serverConfig.user?.viaSession) {
+    showPasswordChange(true);
+    return;
+  }
   configureSelectors();
   applyUserRole(serverConfig);
   accounts = setUpAccounts(serverConfig);
@@ -1788,7 +1793,8 @@ start().catch((error) => {
   console.error('Nie udało się uruchomić aplikacji:', error);
   if (error.accessDenied) {
     for (const selector of ['#pointView', '#managerView', '.tabs']) document.querySelector(selector)?.classList.add('hidden');
-    showSyncAlert('Brak dostępu', error.message, true);
+    if (error.code === 'login') showLogin();
+    else showSyncAlert('Brak dostępu', error.message, true);
     return;
   }
   showSyncAlert('Nie udało się uruchomić aplikacji', error.message || 'Sprawdź obsługę lokalnej bazy danych w przeglądarce.', true);
