@@ -280,3 +280,61 @@ footer { color: #7a847d; font-size: 11px; padding: 0 24px 25px; text-align: cent
 .auth-error { color: var(--red); font-size: 13px; margin: 0; min-height: 18px; }
 .auth-panel .button { background: var(--green); border: 0; border-radius: 6px; color: white; font-weight: 600; padding: 10px; }
 .auth-panel .button.secondary { background: white; border: 1px solid var(--line); color: var(--ink); }
+
+/* ---------- Karta w układzie arkusza „Lista Dnia” ---------- */
+:root {
+  --sg-blue: #3c78d8;
+  --sg-blue-mid: #3d85c6;
+  --sg-blue-bright: #4285f4;
+  --sg-label: #9fc5e8;
+  --sg-grey: #d9d9d9;
+  --sg-grey-light: #efefef;
+  --sg-red: #ea9999;
+  --sg-green: #b7e1cd;
+  --sg-line: #c0c0c0;
+}
+.sheet-mode { align-items: center; display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 10px; }
+.sheet-mode-button { background: var(--white); border: 1px solid var(--sg-line); border-radius: 4px; color: var(--ink); font-size: 13px; padding: 6px 12px; }
+.sheet-mode-button.active { background: var(--sg-blue); border-color: var(--sg-blue); color: #fff; font-weight: 700; }
+.sheet-mode-hint { color: var(--muted); font-size: 12px; margin-left: 6px; }
+.sheet-grid { background: #fff; border: 1px solid var(--sg-line); font-family: Arial, "Segoe UI", sans-serif; font-size: 13px; margin-bottom: 18px; overflow-x: auto; }
+.sg-title { align-items: center; background: var(--sg-blue); color: #fff; display: grid; font-size: 15px; font-weight: 700; gap: 8px; grid-template-columns: 1fr 1fr 1fr auto; padding: 4px 8px; }
+.sg-title-point { text-align: right; }
+.sg-title-closed { background: #fff; border-radius: 3px; color: var(--red); font-size: 12px; padding: 1px 8px; }
+.sg-layout { align-items: start; display: grid; gap: 14px; grid-template-columns: minmax(900px, 1fr) minmax(290px, 330px); padding: 10px 8px 14px; }
+.sg-main, .sg-side { display: grid; gap: 14px; min-width: 0; }
+.sg-row { display: grid; gap: 14px; grid-template-columns: minmax(280px, 420px); }
+.sg-table { border-collapse: collapse; font-size: 13px; min-width: 0; table-layout: fixed; width: 100%; }
+.sg-table td { border: 1px solid var(--sg-line); height: 24px; vertical-align: middle; overflow: hidden; padding: 0 4px; text-overflow: ellipsis; white-space: nowrap; }
+.sg-head { background: var(--sg-blue); color: #fff; font-weight: 700; }
+.sg-head-dark { background: var(--sg-blue-mid); }
+.sg-head-bright { background: var(--sg-blue-bright); }
+.sg-label { background: var(--sg-label); }
+.sg-label-dark { background: var(--sg-blue); color: #fff; }
+.sg-subhead td { background: var(--sg-label); }
+.sg-blocked { background: #000; }
+.sg-computed { background: var(--sg-grey-light); }
+.sg-strong { font-weight: 700; }
+.sg-total td.sg-computed { background: var(--sg-grey); font-weight: 700; }
+.sg-sum td { background: var(--sg-red); font-weight: 700; }
+.sg-sum td.sg-sum-label { text-align: center; }
+.sg-group-start td { border-top: 2px solid #8a8a8a; }
+.sg-input { padding: 0; }
+.sg-input input, .sg-input select { background: transparent; border: 0; border-radius: 0; color: inherit; height: 23px; min-height: 0; padding: 0 4px; width: 100%; }
+.sg-input input:focus, .sg-input select:focus { background: #fff8d6; outline: 2px solid var(--sg-blue); outline-offset: -2px; }
+.sg-input input:disabled, .sg-input select:disabled { cursor: not-allowed; }
+.sg-input input[data-pending] { background: #fff8d6; }
+.sg-input.sg-grey, .sg-grey input { background: var(--sg-grey); }
+.sg-car, .sg-crew .sg-car select { background: var(--sg-green); }
+.sg-crew td:nth-child(n+3), .sg-drivers td:nth-child(n+2), .sg-dough td:nth-child(n+2), .sg-sales td:nth-child(n+4) { text-align: right; }
+.sg-crew td:nth-child(n+3) input, .sg-drivers td input, .sg-dough td input, .sg-sales td input, .sg-cash td input, .sg-cashbox td input, .sg-purchases td input { text-align: right; }
+.sg-crew td:nth-child(3) input, .sg-crew td:nth-child(4) input { text-align: center; }
+.sg-lists { display: none; }
+@media (max-width: 1300px) {
+  .sg-layout { grid-template-columns: minmax(900px, 1fr); }
+  .sg-side { grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+}
+@media print {
+  .sheet-mode, .topbar, .tabs, .close-bar { display: none !important; }
+  .sheet-grid { border: 0; overflow: visible; }
+}

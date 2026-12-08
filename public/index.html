@@ -97,7 +97,14 @@
         </div>
 
         <div id="cardStatus" class="card-status"></div>
-        <div class="form-grid">
+        <nav class="sheet-mode" aria-label="Widok karty">
+          <button type="button" class="sheet-mode-button active" data-sheet-mode="sheet">Karta</button>
+          <button type="button" class="sheet-mode-button" data-sheet-mode="orders">Spis i zamówienia</button>
+          <button type="button" class="sheet-mode-button" data-sheet-mode="forms">Formularze</button>
+          <span class="sheet-mode-hint">Komórki zapisują się same po wyjściu z pola. Enter = komórka niżej, Esc = cofnij.</span>
+        </nav>
+        <div id="sheetGrid" class="sheet-grid" data-sheet-pane="sheet"></div>
+        <div class="form-grid hidden" data-sheet-pane="forms">
           <article class="panel">
             <div class="section-title">
               <span class="step">01</span>
@@ -353,6 +360,8 @@
             <div id="driversPanelBody" class="form"></div>
           </article>
 
+        </div>
+        <div class="form-grid hidden" data-sheet-pane="orders">
           <article class="panel wide">
             <div class="section-title">
               <span class="step">10</span>

@@ -8,6 +8,7 @@ import {
   parseTime24,
 } from './format.js';
 import { renderSheetSections, setUpSheetSections } from './sheet-ui.js';
+import { currentWorkDate, renderSheetGrid, setUpSheetGrid } from './sheet-grid.js';
 import { applyUserRole, setUpAccounts, setUpSessionControls, showLogin, showPasswordChange } from './accounts-ui.js';
 import { doughSummary, driverBalance, mileage, orderList, virtualCash } from './sheet-model.js';
 
@@ -812,6 +813,7 @@ function renderAll() {
   renderCash();
   renderWorkers();
   renderSheetSections(currentCard);
+  renderSheetGrid(currentCard);
   renderRecords('fuelList', currentCard.fuel,
     (item) => `${currentCard.workers.find((worker) => worker.id === item.workerId)?.name ?? 'Kierowca'} · ${fuelAmounts(item)} · razem ${money(item.amount)}`,
     (item) => `${fuelLiters(item) ? `${fuelLiters(item)} · ` : ''}Faktura: ${item.invoiceNumber || 'brak numeru'}`,
@@ -1028,6 +1030,24 @@ function setUpForms() {
     save: () => saveCurrentCard(),
     alert: (title, message) => showSyncAlert(title, message, true),
   });
+
+  setUpSheetGrid({
+    card: () => currentCard,
+    save: () => saveCurrentCard(),
+    alert: (title, message) => showSyncAlert(title, message, true),
+    employees: () => serverConfig.employees,
+    vehicles: () => serverConfig.vehicles,
+    locationName,
+    scheduleFor: (employeeId) => getPointSchedule(employeeId),
+  });
+
+  for (const button of document.querySelectorAll('[data-sheet-mode]')) {
+    button.addEventListener('click', () => {
+      const mode = button.dataset.sheetMode;
+      for (const item of document.querySelectorAll('[data-sheet-mode]')) item.classList.toggle('active', item === button);
+      for (const pane of document.querySelectorAll('[data-sheet-pane]')) pane.classList.toggle('hidden', pane.dataset.sheetPane !== mode);
+    });
+  }
 
   addRecordHandler('ownerCashForm', (_data, form) => ({
     id: makeId(),
@@ -1705,7 +1725,8 @@ function configureSelectors() {
     scheduleForm.elements.employeeId.append(option);
   }
   const today = localDateString();
-  document.querySelector('#workDateInput').value = today;
+  // Dzień pracy 14:00–02:00: po północy (do 6:00) karta nadal dotyczy poprzedniej daty.
+  document.querySelector('#workDateInput').value = currentWorkDate();
   document.querySelector('#weekStartInput').value = mondayOf(today);
   const now = new Date();
   for (const input of document.querySelectorAll('#workerForm input[name="checkIn"]')) {
