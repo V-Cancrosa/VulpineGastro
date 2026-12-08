@@ -87,7 +87,7 @@ function hashCardRecords(records) {
 
 function employeeKey(employee) {
   return employee.employeeId?.trim()
-    || `${employee.role}:${employee.name.trim().toLocaleLowerCase('pl-PL')}`;
+    || employee.name.trim().toLocaleLowerCase('pl-PL');
 }
 
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -471,7 +471,7 @@ export function createApi({
     }
 
     if (pathname === '/api/payroll-approvals' && method === 'GET') {
-      requireOffice(user);
+      // Stan zatwierdzenia widzą też punkty (tylko odczyt) — trafia na ich wydruki kwitków.
       const weekStart = url.searchParams.get('from') || '';
       if (!validWeekStart(weekStart)) throw new HttpError(400, 'Początek tygodnia musi być poniedziałkiem.');
       const latest = await latestApproval(weekStart);
@@ -532,8 +532,8 @@ export function createApi({
       const weekStart = url.searchParams.get('from') || '';
       if (!validWeekStart(weekStart)) throw new HttpError(400, 'Początek tygodnia musi być poniedziałkiem.');
       return json(200, await db.all(`
-        SELECT id, week_start, employee_key, employee_name, role, amount,
-               payment_method, paid_at, manager_name, approval_id
+        SELECT id, week_start AS weekStart, employee_key AS employeeKey, employee_name AS employeeName, role, amount,
+               payment_method AS paymentMethod, paid_at AS paidAt, manager_name AS managerName, approval_id AS approvalId
         FROM payouts WHERE week_start = ? ORDER BY employee_name`, weekStart));
     }
 

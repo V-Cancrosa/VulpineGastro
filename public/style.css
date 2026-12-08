@@ -338,3 +338,70 @@ footer { color: #7a847d; font-size: 11px; padding: 0 24px 25px; text-align: cent
   .sheet-mode, .topbar, .tabs, .close-bar { display: none !important; }
   .sheet-grid { border: 0; overflow: visible; }
 }
+
+/* ---------- Wydruki wypłat (A4 i rolka POS 80 mm) ---------- */
+#printArea { color: #000; font-family: Arial, "Segoe UI", sans-serif; left: -10000px; position: absolute; top: 0; }
+#printArea.pp-a4.pp-kind-list { width: 277mm; }
+#printArea.pp-a4.pp-kind-slips { width: 198mm; }
+#printArea.pp-pos { font-family: "Courier New", Consolas, monospace; font-weight: 700; padding: 3mm 4mm 0; width: 80mm; }
+.pp-doc { box-sizing: border-box; break-after: page; page-break-after: always; }
+.pp-doc:last-child { break-after: auto; page-break-after: auto; }
+.pp-header { border-bottom: 2px solid #000; margin-bottom: 6px; padding-bottom: 4px; }
+.pp-title { font-size: 18px; margin: 0 0 2px; }
+.pp-info, .pp-printed { font-size: 11px; }
+.pp-printed { margin-top: 6px; }
+.pp-table { border-collapse: collapse; font-size: 10.5px; min-width: 0; width: 100%; }
+.pp-list-days td, .pp-list-days th { font-size: 9.5px; line-height: 1.1; padding: 0.5px 4px; }
+.pp-list .pp-header { margin-bottom: 4px; }
+.pp-table th, .pp-table td { border: 1px solid #000; color: #000; padding: 2px 4px; text-align: left; }
+.pp-table th { background: #e8e8e8; }
+.pp-total td { font-weight: 700; }
+/* lista zbiorcza A4: szczegóły dni + obok krótka lista */
+.pp-list-layout { align-items: start; display: grid; gap: 8mm; grid-template-columns: 1fr 52mm; }
+.pp-list-days td:nth-child(n+6) { text-align: right; }
+.pp-list-days td:nth-child(9) { font-size: 8.5px; text-align: left; white-space: nowrap; }
+.pp-list-days td.pp-bonus-on { font-weight: 700; }
+.pp-list-days td { white-space: nowrap; }
+.pp-list-days td:nth-child(1) { text-align: right; width: 8mm; }
+.pp-list-days tr.pp-person-start td { border-top: 2px solid #000; }
+.pp-list-short td:last-child { text-align: right; }
+/* lista zbiorcza POS */
+.pp-pos .pp-header { border-bottom: 1px dashed #000; text-align: center; }
+.pp-pos .pp-title { font-size: 14px; }
+.pp-pos .pp-info, .pp-pos .pp-printed { font-size: 10.5px; }
+.pp-pos-item { border-bottom: 1px dashed #000; font-size: 11px; padding: 3px 0; }
+.pp-pos-line { display: flex; gap: 6px; justify-content: space-between; }
+.pp-pos-name { font-size: 12px; }
+.pp-pos-day { font-size: 10.5px; }
+.pp-pos-detail, .pp-pos-cond { font-size: 9.5px; }
+.pp-pos-cond { padding-left: 2mm; }
+.pp-pos-sum { border-top: 2px solid #000; font-size: 12px; margin-top: 4px; padding-top: 3px; }
+/* kwitek wielkości wizytówki: A4 = 2 × 6 do wycięcia */
+.pp-slip-sheet { display: grid; grid-auto-rows: 47mm; grid-template-columns: repeat(2, 99mm); }
+.pp-slip { border: 1px dashed #777; box-sizing: border-box; display: flex; flex-direction: column; font-size: 9.5px; gap: 1mm; overflow: hidden; padding: 2.5mm 3mm; }
+.pp-slip-top { align-items: baseline; display: flex; gap: 4px; justify-content: space-between; }
+.pp-slip-name { font-size: 12px; }
+.pp-slip-role { font-size: 9px; }
+.pp-slip-days { border-collapse: collapse; font-size: 9px; min-width: 0; table-layout: fixed; width: 100%; }
+.pp-slip-days th, .pp-slip-days td { border: 1px solid #000; color: #000; padding: 0 1px; text-align: center; white-space: nowrap; }
+.pp-slip-days th.pp-off { color: #888; font-weight: 400; }
+.pp-slip-days th:first-child { width: 7mm; }
+.pp-slip-adv td { font-style: italic; }
+.pp-slip-total { font-size: 9px; }
+.pp-slip-pay { align-items: baseline; border-top: 1.5px solid #000; display: flex; font-size: 11px; justify-content: space-between; margin-top: auto; padding-top: 1px; }
+.pp-slip-pay strong { font-size: 14px; }
+.pp-slip-note { font-size: 7.5px; }
+.pp-slip-roll .pp-slip { border: 0; padding: 0 0 4mm; width: 72mm; }
+.pp-pos .pp-slip { font-size: 11px; }
+.pp-pos .pp-slip-days { font-family: Arial, sans-serif; font-size: 9px; letter-spacing: -0.2px; }
+.pp-pos .pp-slip-top { flex-wrap: wrap; }
+.pp-pos .pp-slip-name { font-size: 13px; }
+.print-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.payout-print-panel .selectors { align-items: end; display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 10px; }
+@media print {
+  body.printing-payroll { background: #fff; }
+  body.printing-payroll > *:not(#printArea) { display: none !important; }
+  body.printing-payroll #printArea, body.printing-payroll #printArea * { visibility: visible !important; }
+  body.printing-payroll #printArea { left: 0; position: static; }
+  body.printing-payroll #printArea.pp-a4 { width: auto; }
+}

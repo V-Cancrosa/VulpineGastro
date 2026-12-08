@@ -146,7 +146,7 @@ test('payroll approval requires a closed week and marks later card edits as stal
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       weekStart: '2026-11-16',
-      employeeKey: 'kucharz:a. kucharz',
+      employeeKey: 'a. kucharz',
       managerName: 'Manager',
       paymentMethod: 'gotowka',
     }),
@@ -168,7 +168,7 @@ test('payroll approval requires a closed week and marks later card edits as stal
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       weekStart: '2026-11-16',
-      employeeKey: 'kucharz:a. kucharz',
+      employeeKey: 'a. kucharz',
       managerName: 'Manager',
       paymentMethod: 'gotowka',
     }),
@@ -183,7 +183,7 @@ test('payroll approval requires a closed week and marks later card edits as stal
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       weekStart: '2026-11-16',
-      employeeKey: 'kucharz:a. kucharz',
+      employeeKey: 'a. kucharz',
       managerName: 'Manager',
       paymentMethod: 'gotowka',
     }),

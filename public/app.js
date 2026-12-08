@@ -9,6 +9,7 @@ import {
 } from './format.js';
 import { renderSheetSections, setUpSheetSections } from './sheet-ui.js';
 import { currentWorkDate, renderSheetGrid, setUpSheetGrid } from './sheet-grid.js';
+import { payrollByPoint, printPayroll } from './print-payroll.js';
 import { applyUserRole, setUpAccounts, setUpSessionControls, showLogin, showPasswordChange } from './accounts-ui.js';
 import { doughSummary, driverBalance, mileage, orderList, virtualCash } from './sheet-model.js';
 
@@ -220,13 +221,31 @@ function dailyTurnover(card) {
   return card.sales.reduce((sum, sale) => sum + Number(sale.amount || 0), 0);
 }
 
+// Stawka dnia z opisem dodatku: kierowca +1 zł/h za min. 3 kursy na godzinę pracy, pomoc +1 zł/h za każde
+// pełne 1000 zł utargu ponad 4000 zł, kucharz +1 zł/h za każde pełne 500 zł ponad 4000 zł.
 function payFor(worker, card) {
   const hours = hoursWorked(worker);
-  let rate = 0;
-  if (worker.role === 'kucharz') rate = 17 + Math.max(0, Math.floor((dailyTurnover(card) - 4000) / 500));
-  if (worker.role === 'pomoc') rate = 15 + Math.max(0, Math.floor((dailyTurnover(card) - 4000) / 1000));
-  if (worker.role === 'kierowca') rate = 13 + (hours > 0 && Number(worker.trips || 0) / hours >= 3 ? 1 : 0);
-  return { hours, rate, amount: Math.round(hours * rate * 100) / 100 };
+  const turnover = dailyTurnover(card);
+  let base = 0;
+  let bonus = 0;
+  let condition = '';
+  if (worker.role === 'kucharz' || worker.role === 'pomoc') {
+    const step = worker.role === 'kucharz' ? 500 : 1000;
+    base = worker.role === 'kucharz' ? 17 : 15;
+    bonus = Math.max(0, Math.floor((turnover - 4000) / step));
+    condition = bonus
+      ? `utarg ${formatNumber(Math.round(turnover))} zł > 4000: +${bonus} zł/h`
+      : `utarg ${formatNumber(Math.round(turnover))} zł — bez dodatku`;
+  }
+  if (worker.role === 'kierowca') {
+    base = 13;
+    const trips = Number(worker.trips || 0);
+    const perHour = hours > 0 ? trips / hours : 0;
+    bonus = hours > 0 && perHour >= 3 ? 1 : 0;
+    condition = `${trips} kursów, ${formatNumber(Math.round(perHour * 100) / 100)}/h ${bonus ? '≥ 3: +1 zł/h' : '< 3 — bez dodatku'}`;
+  }
+  const rate = base + bonus;
+  return { hours, rate, base, bonus, condition, amount: Math.round(hours * rate * 100) / 100 };
 }
 
 function el(tag, className, text) {
@@ -1120,6 +1139,43 @@ async function closeCurrentDay() {
   await saveCurrentCard(true);
 }
 
+function runPayrollPrint(kind, format, cards, info) {
+  try {
+    printPayroll(kind, format, payrollByPoint(cards, payFor, serverConfig.locations), info);
+  } catch (error) {
+    setNotice(error.message, true);
+    showSyncAlert('Nie można wydrukować', error.message, true);
+  }
+}
+
+async function printPointPayroll(kind, format) {
+  const info = document.querySelector('#pointPayoutInfo');
+  const start = document.querySelector('#pointWeekInput').value;
+  const locationId = selectedLocation();
+  if (!start) return;
+  const end = shiftDate(start, 6);
+  info.textContent = 'Pobieram karty tygodnia…';
+  try {
+    const response = await fetch(`/api/cards?from=${encodeURIComponent(start)}&to=${encodeURIComponent(end)}`);
+    const records = await responseJson(response);
+    if (!response.ok) throw new Error(records.error || `Nie udało się pobrać kart (${response.status}).`);
+    const cards = records.map((record) => record.card).filter((card) => card.locationId === locationId);
+    let approval = null;
+    const approvalResponse = await fetch(`/api/payroll-approvals?from=${encodeURIComponent(start)}`);
+    if (approvalResponse.ok) approval = (await responseJson(approvalResponse)).approval;
+    info.textContent = `${locationName(locationId)}: ${cards.length} kart z tygodnia ${start} — ${end}. Kwitki liczą tylko dni przepracowane w tym punkcie.`;
+    runPayrollPrint(kind, format, cards, {
+      weekStart: start,
+      weekEnd: end,
+      scope: `Punkt: ${locationName(locationId)}`,
+      approval,
+      payouts: [],
+    });
+  } catch (error) {
+    info.textContent = `${error.message} Wydruk wymaga połączenia z serwerem.`;
+  }
+}
+
 function mondayOf(value) {
   const date = new Date(`${value}T12:00:00`);
   const offset = (date.getDay() + 6) % 7;
@@ -1137,8 +1193,10 @@ function buildWeeklyRows(cards) {
   const rows = new Map();
   for (const card of cards) {
     for (const worker of card.workers || []) {
-      const key = worker.employeeId?.trim() || `${worker.role}:${worker.name.trim().toLocaleLowerCase('pl-PL')}`;
+      const key = worker.employeeId?.trim() || worker.name.trim().toLocaleLowerCase('pl-PL');
       const row = rows.get(key) || { name: worker.name, role: worker.role, days: new Map(), hours: 0, amount: 0 };
+      // Ta sama osoba może w tygodniu pracować na różnych stanowiskach (np. kierowca jako pomoc).
+      if (!row.role.split(' / ').includes(worker.role)) row.role = `${row.role} / ${worker.role}`;
       const pay = payFor(worker, card);
       const day = row.days.get(card.workDate);
       row.days.set(card.workDate, day
@@ -1158,7 +1216,7 @@ function buildWeeklyRows(cards) {
 
 function reportEmployeeKey(worker) {
   return worker.employeeId?.trim()
-    || `${worker.role}:${worker.name.trim().toLocaleLowerCase('pl-PL')}`;
+    || worker.name.trim().toLocaleLowerCase('pl-PL');
 }
 
 function appendCell(row, value, className = '', tagName = 'td') {
@@ -1670,7 +1728,30 @@ function setUpNavigation() {
     if (!isDriver) event.currentTarget.form.elements.vehicleId.value = '';
   });
   document.querySelector('#scheduleForm').elements.workDate.addEventListener('change', () => void refreshManager());
-  document.querySelector('#printButton').addEventListener('click', () => window.print());
+  for (const button of document.querySelectorAll('[data-manager-print]')) {
+    button.addEventListener('click', () => {
+      const [kind, format] = button.dataset.managerPrint.split(':');
+      const start = document.querySelector('#weekStartInput').value;
+      runPayrollPrint(kind, format, managerCards.map((record) => record.card), {
+        weekStart: start,
+        weekEnd: shiftDate(start, 6),
+        scope: 'Wszystkie punkty',
+        approval: payrollApproval,
+        payouts: managerPayouts,
+      });
+    });
+  }
+  for (const button of document.querySelectorAll('[data-point-print]')) {
+    button.addEventListener('click', () => {
+      const [kind, format] = button.dataset.pointPrint.split(':');
+      void printPointPayroll(kind, format);
+    });
+  }
+  const pointWeekInput = document.querySelector('#pointWeekInput');
+  pointWeekInput.value = mondayOf(shiftDate(currentWorkDate(), -7));
+  pointWeekInput.addEventListener('change', () => {
+    if (pointWeekInput.value) pointWeekInput.value = mondayOf(pointWeekInput.value);
+  });
   document.querySelector('#exportButton').addEventListener('click', exportCsv);
   document.querySelector('#approvePayrollButton').addEventListener('click', () => void approvePayroll());
   document.querySelector('#closeManagerDetail').addEventListener('click', () => {

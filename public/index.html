@@ -101,6 +101,7 @@
           <button type="button" class="sheet-mode-button active" data-sheet-mode="sheet">Karta</button>
           <button type="button" class="sheet-mode-button" data-sheet-mode="orders">Spis i zamówienia</button>
           <button type="button" class="sheet-mode-button" data-sheet-mode="forms">Formularze</button>
+          <button type="button" class="sheet-mode-button" data-sheet-mode="payouts">Wypłaty</button>
           <span class="sheet-mode-hint">Komórki zapisują się same po wyjściu z pola. Enter = komórka niżej, Esc = cofnij.</span>
         </nav>
         <div id="sheetGrid" class="sheet-grid" data-sheet-pane="sheet"></div>
@@ -361,6 +362,24 @@
           </article>
 
         </div>
+        <div class="form-grid hidden" data-sheet-pane="payouts">
+          <article class="panel wide payout-print-panel">
+            <div class="section-title">
+              <span class="step">W</span>
+              <div><h3>Kwitki wypłat punktu</h3><p>Kwitki pracowników tego punktu za wybrany tydzień, wielkości wizytówki. Wypłaca kucharz z poniedziałku (albo wskazana przez niego pomoc).</p></div>
+            </div>
+            <div class="selectors">
+              <label>Tydzień od (poniedziałek)
+                <input id="pointWeekInput" type="date">
+              </label>
+            </div>
+            <div class="print-buttons">
+              <button type="button" class="button primary" data-point-print="slips:a4">Kwitki · A4 (12 na stronę do wycięcia)</button>
+              <button type="button" class="button secondary" data-point-print="slips:pos">Kwitki · POS 80 mm</button>
+            </div>
+            <p id="pointPayoutInfo" class="sheet-note"></p>
+          </article>
+        </div>
         <div class="form-grid hidden" data-sheet-pane="orders">
           <article class="panel wide">
             <div class="section-title">
@@ -391,7 +410,10 @@
           </div>
         </div>
         <div class="manager-actions">
-          <button id="printButton" class="button primary" type="button">Drukuj raport A4</button>
+          <button class="button primary" type="button" data-manager-print="list:a4">Listy zbiorcze punktów A4</button>
+          <button class="button secondary" type="button" data-manager-print="slips:a4">Kwitki A4 (12/str.)</button>
+          <button class="button secondary" type="button" data-manager-print="list:pos">Listy POS 80 mm</button>
+          <button class="button secondary" type="button" data-manager-print="slips:pos">Kwitki POS 80 mm</button>
           <button id="exportButton" class="button secondary" type="button">Eksport do Excela (CSV)</button>
           <label class="manager-name">Menadżer
             <input id="managerNameInput" maxlength="120" autocomplete="name" placeholder="Imię i nazwisko">

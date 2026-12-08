@@ -76,7 +76,10 @@ test('konto punktu widzi i zapisuje tylko swój punkt, bez funkcji biura', async
 
   assert.equal((await api('/api/schedules?from=2026-11-18&locationId=location-2', point)).status, 403);
   assert.equal((await api('/api/schedules?from=2026-11-18', point)).status, 200);
-  for (const path of ['/api/notifications', '/api/payouts?from=2026-11-16', '/api/payroll-approvals?from=2026-11-16', '/api/users']) {
+  // Stan zatwierdzenia tygodniówki punkt może odczytać (trafia na kwitki), ale nie zatwierdzić.
+  assert.equal((await api('/api/payroll-approvals?from=2026-11-16', point)).status, 200);
+  assert.equal((await api('/api/payroll-approvals', point, { method: 'POST', body: '{}' })).status, 403);
+  for (const path of ['/api/notifications', '/api/payouts?from=2026-11-16', '/api/users']) {
     assert.equal((await api(path, point)).status, 403, path);
   }
   assert.equal((await api('/api/schedules', point, { method: 'POST', body: '{}' })).status, 403);
