@@ -12,6 +12,7 @@ import { currentWorkDate, renderSheetGrid, setUpSheetGrid } from './sheet-grid.j
 import { refreshIssueDock, renderDayCard, setUpDayCard } from './day-card.js';
 import { payrollByPoint, printPayroll } from './print-payroll.js';
 import { applyUserRole, setUpAccounts, setUpSessionControls, showLogin, showPasswordChange } from './accounts-ui.js';
+import { consumeLoginLink, setUpOfficeDrivers, setUpPointDrivers, showDriverView, showLoginNotice } from './drivers-ui.js';
 import { doughSummary, driverBalance, mileage, orderList, virtualCash } from './sheet-model.js';
 
 const LOCATIONS = [
@@ -42,6 +43,7 @@ let syncInFlight = new Set();
 let refreshTimer = null;
 let pollTimer = null;
 let currentSchedules = [];
+let loginLinkError = null;
 
 function openDatabase() {
   return new Promise((resolve, reject) => {
@@ -1948,9 +1950,14 @@ async function start() {
   if (window.location.protocol === 'file:') {
     throw new Error('Otworzono plik bezpośrednio. Uruchom npm.cmd start i otwórz http://localhost:4173 zamiast pliku public\\index.html.');
   }
+  loginLinkError = await consumeLoginLink();
   await databasePromise;
   await loadDirectory();
   setUpSessionControls(serverConfig);
+  if (serverConfig.user?.role === 'kierowca') {
+    showDriverView(serverConfig);
+    return;
+  }
   if (serverConfig.user?.mustChange && serverConfig.user?.viaSession) {
     showPasswordChange(true);
     return;
@@ -1961,6 +1968,8 @@ async function start() {
   setUpNavigation();
   setUpForms();
   setUpEvents();
+  setUpPointDrivers(serverConfig, selectedLocation);
+  if (serverConfig.user?.role !== 'punkt') setUpOfficeDrivers(serverConfig);
   await loadCurrentCard();
   await syncPendingCards();
 }
@@ -1969,7 +1978,10 @@ start().catch((error) => {
   console.error('Nie udało się uruchomić aplikacji:', error);
   if (error.accessDenied) {
     for (const selector of ['#pointView', '#managerView', '.tabs']) document.querySelector(selector)?.classList.add('hidden');
-    if (error.code === 'login') showLogin();
+    if (error.code === 'login') {
+      showLogin();
+      showLoginNotice(loginLinkError);
+    }
     else showSyncAlert('Brak dostępu', error.message, true);
     return;
   }

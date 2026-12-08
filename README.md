@@ -38,9 +38,18 @@ Cloudflare Access jest ustawiony na przepuszczanie (bypass) — ekran logowania 
 | Menadżer | wszystkie punkty i biuro: grafik, tygodniówka, wypłaty, katalog |
 | Szef | wszystko: biuro, wszystkie punkty i zarządzanie kontami |
 | Serwis | wszystko: biuro, wszystkie punkty i zarządzanie kontami |
+| Kierowca | tylko własna karta kierowcy na telefonie (logowanie kodem QR z punktu, bez hasła) |
 
 Na komputerze punktu menadżer, szef albo serwis może się zalogować przyciskiem „Wyloguj” → własne konto, a potem z powrotem zalogować punkt.
 
+## Kierowcy (kod QR, bez e-maili i SMS)
+
+- Komputer punktu: zakładka **Kierowcy** na Karcie → wybór kierowcy → **Pokaż kod QR**. Kod jest jednorazowy i ważny 10 minut.
+- Kierowca skanuje kod aparatem telefonu: telefon zostaje zalogowany na 30 dni (konto kierowcy widzi tylko swoją kartę), a skan zapisuje potwierdzenie obecności na punkcie.
+- Biuro (panel **Kierowcy i auta**) może też pokazać kod QR albo skopiować jednorazowy link na 24 h (do wysłania SMS-em lub komunikatorem ręcznie).
+- Telefon kierowcy: **start zmiany** (punkt, auto, sprawne / usterka z opisem, licznik opcjonalnie) i **koniec zmiany** (gdzie zostało auto, uwagi, licznik).
+- Punkt widzi zmiany kierowców swojego dnia, biuro wszystkie z zakresu dat; usterki są podświetlone na czerwono.
+
 ## Uruchomienie lokalne
 
 Wymagany Node.js **22.13+** (wbudowany moduł `node:sqlite`).

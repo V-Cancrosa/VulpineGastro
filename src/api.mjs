@@ -4,6 +4,7 @@ import { seedDemoDirectory } from './demo-directory.mjs';
 import { isUniqueViolation } from './db.mjs';
 import { hashPassword, randomToken, sha256, verifyPassword } from './passwords.mjs';
 import { buildWeeklyReport, LOCATIONS, roundMoney, validateCard } from './domain.mjs';
+import { createDrivers, DRIVER_PREFIX } from './drivers.mjs';
 
 const MAX_BODY_BYTES = 1_000_000;
 const SMTP_PENDING = 'SMTP nie skonfigurowany; wiadomość oczekuje w kolejce.';
@@ -38,7 +39,7 @@ async function readJson(request) {
   }
 }
 
-async function readJsonObject(request) {
+export async function readJsonObject(request) {
   const body = await readJson(request);
   if (!body || typeof body !== 'object' || Array.isArray(body)) throw new HttpError(400, 'Treść żądania musi być obiektem JSON.');
   return body;
@@ -196,6 +197,19 @@ export function createApi({
     return seeded;
   };
 
+  async function startSession(request, loginName, lifetime, persistent = true) {
+    const now = new Date();
+    const token = randomToken();
+    await db.batch([
+      ['DELETE FROM sessions WHERE expires_at < ?', [now.toISOString()]],
+      ['INSERT INTO sessions (token_hash, login, created_at, expires_at) VALUES (?, ?, ?, ?)',
+        [await sha256(token), loginName, now.toISOString(), new Date(now.getTime() + lifetime).toISOString()]],
+    ]);
+    return withCookie(json(200, { ok: true }), sessionCookie(request, token, persistent ? lifetime : null));
+  }
+
+  const drivers = createDrivers({ db, HttpError, json, readJsonObject, startSession });
+
   async function getNotification(id) {
     return db.get(`
       SELECT id, schedule_id AS scheduleId, recipient, subject, body, status,
@@ -244,6 +258,7 @@ export function createApi({
 
   async function currentUser(email) {
     if (owners.has(email)) return { email, role: 'serwis', locationId: null, label: 'Właściciel', owner: true };
+    if (email.startsWith(DRIVER_PREFIX)) return drivers.driverUser(email);
     const row = await db.get('SELECT email, role, location_id, label, must_change, password_hash FROM users WHERE email = ?', email);
     return row ? { ...publicUser(row), owner: false } : null;
   }
@@ -278,15 +293,8 @@ export function createApi({
       throw new HttpError(401, 'Nieprawidłowy login lub hasło.');
     }
     const remember = body.remember === true;
-    const lifetime = remember ? SESSION_LONG_MS : SESSION_SHORT_MS;
-    const token = randomToken();
-    await db.batch([
-      ['UPDATE users SET failed_logins = 0, locked_until = NULL WHERE email = ?', [loginName]],
-      ['DELETE FROM sessions WHERE expires_at < ?', [now.toISOString()]],
-      ['INSERT INTO sessions (token_hash, login, created_at, expires_at) VALUES (?, ?, ?, ?)',
-        [await sha256(token), loginName, now.toISOString(), new Date(now.getTime() + lifetime).toISOString()]],
-    ]);
-    return withCookie(json(200, { ok: true }), sessionCookie(request, token, remember ? lifetime : null));
+    await db.run('UPDATE users SET failed_logins = 0, locked_until = NULL WHERE email = ?', loginName);
+    return startSession(request, loginName, remember ? SESSION_LONG_MS : SESSION_SHORT_MS, remember);
   }
 
   async function logout(request) {
@@ -762,7 +770,28 @@ export function createApi({
       return json(200, { deleted: email });
     }
 
+    const driverResponse = await drivers.staffRoute(request, url, user, { isOffice: isOffice(user) });
+    if (driverResponse) return driverResponse;
+
     throw new HttpError(404, 'Nieznany endpoint API.');
+  }
+
+  async function driverRoute(request, url, user) {
+    if (request.method === 'GET' && url.pathname === '/api/config') {
+      return json(200, {
+        user,
+        roles: ROLES,
+        locations: LOCATIONS,
+        vehicles: await db.all('SELECT id, registration, fuel FROM vehicles ORDER BY id'),
+        employees: [],
+        emailConfigured: Boolean(mailSender),
+        liveEvents: false,
+        serverTime: new Date().toISOString(),
+      });
+    }
+    const response = await drivers.driverRoute(request, url, user);
+    if (response) return response;
+    throw new HttpError(403, 'Konto kierowcy ma dostęp tylko do karty kierowcy.');
   }
 
   return {
@@ -777,6 +806,7 @@ export function createApi({
         }
         if (request.method === 'POST' && url.pathname === '/api/login') return await login(request);
         if (request.method === 'POST' && url.pathname === '/api/logout') return await logout(request);
+        if (request.method === 'POST' && url.pathname === '/api/login-link/use') return await drivers.useLink(request);
         const session = await sessionLogin(request);
         const identity = session ? { email: session } : await resolveUser(request);
         if (!identity?.email) return json(401, { error: 'Zaloguj się.', code: 'login' });
@@ -790,6 +820,10 @@ export function createApi({
           });
         }
         user.viaSession = Boolean(session);
+        if (user.role === 'kierowca') {
+          await ensureSeeded();
+          return await driverRoute(request, url, user);
+        }
         if (request.method === 'POST' && url.pathname === '/api/password') return await changePassword(request, user);
         if (user.mustChange && user.viaSession && url.pathname !== '/api/config') {
           return json(403, { error: 'Najpierw zmień hasło tymczasowe.', code: 'must-change' });
