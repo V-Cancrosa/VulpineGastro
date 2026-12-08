@@ -18,7 +18,12 @@
     }
   ],
   "vars": {
-    "MANAGER_EMAIL": "vulpescancrosa@gmail.com"
+    "MANAGER_EMAIL": "vulpescancrosa@gmail.com",
+    // Konta z pełnym dostępem serwisu (po przecinku); pozostałe konta dodaje się w aplikacji.
+    "OWNER_EMAILS": "vulpescancrosa@gmail.com",
+    // Cloudflare Access: domena zespołu i AUD aplikacji „VulpineGastro – Karta Dnia”.
+    "ACCESS_TEAM_DOMAIN": "vcancrosa.cloudflareaccess.com",
+    "ACCESS_AUD": "ac8c01b27356126a178dcf61e5fe63471e70a5ef57e8cecd20aa13a5692b41e9"
   },
   "observability": {
     "enabled": true,

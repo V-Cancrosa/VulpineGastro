@@ -2,6 +2,7 @@
 // Używane przez serwer Node (src/server.mjs) i Cloudflare Worker (src/worker.mjs).
 import { seedDemoDirectory } from './demo-directory.mjs';
 import { isUniqueViolation } from './db.mjs';
+import { hashPassword, randomToken, sha256, verifyPassword } from './passwords.mjs';
 import { buildWeeklyReport, LOCATIONS, roundMoney, validateCard } from './domain.mjs';
 
 const MAX_BODY_BYTES = 1_000_000;
@@ -89,6 +90,76 @@ function employeeKey(employee) {
     || `${employee.role}:${employee.name.trim().toLocaleLowerCase('pl-PL')}`;
 }
 
+const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const LOGIN_PATTERN = /^[a-z0-9][a-z0-9._@+-]{2,63}$/;
+const SESSION_COOKIE = 'vg_session';
+const SESSION_LONG_MS = 30 * 24 * 60 * 60 * 1000; // „zapamiętaj to urządzenie” (komputer punktu)
+const SESSION_SHORT_MS = 12 * 60 * 60 * 1000;
+const MAX_FAILED_LOGINS = 5;
+const LOCK_MS = 15 * 60 * 1000;
+const MIN_PASSWORD = 8;
+
+export const ROLES = {
+  punkt: 'Punkt',
+  menadzer: 'Menadżer',
+  szef: 'Szef',
+  serwis: 'Serwis',
+};
+
+function isOffice(user) {
+  return user.role === 'menadzer' || user.role === 'szef' || user.role === 'serwis';
+}
+
+function requireOffice(user) {
+  if (!isOffice(user)) throw new HttpError(403, 'Ta funkcja jest dostępna tylko dla biura (menadżer, szef, serwis).');
+}
+
+function requireService(user) {
+  if (user.role !== 'serwis' && user.role !== 'szef') throw new HttpError(403, 'Konta mogą zmieniać tylko szef i serwis.');
+}
+
+function readCookie(request, name) {
+  const match = new RegExp(`(?:^|;\\s*)${name}=([^;]+)`).exec(request.headers.get('cookie') || '');
+  return match ? decodeURIComponent(match[1]) : '';
+}
+
+function sessionCookie(request, token, maxAgeMs) {
+  const secure = new URL(request.url).protocol === 'https:' ? '; Secure' : '';
+  const age = maxAgeMs === null ? '' : `; Max-Age=${Math.floor(maxAgeMs / 1000)}`;
+  return `${SESSION_COOKIE}=${encodeURIComponent(token)}; Path=/; HttpOnly; SameSite=Strict${secure}${age}`;
+}
+
+function withCookie(response, cookie) {
+  response.headers.append('Set-Cookie', cookie);
+  return response;
+}
+
+function validNewPassword(password) {
+  if (typeof password !== 'string' || password.length < MIN_PASSWORD || password.length > 200) {
+    throw new HttpError(400, `Hasło musi mieć co najmniej ${MIN_PASSWORD} znaków.`);
+  }
+  return password;
+}
+
+function requireLocation(user, locationId) {
+  if (user.role === 'punkt' && user.locationId !== locationId) {
+    throw new HttpError(403, 'To konto ma dostęp tylko do swojego punktu.');
+  }
+}
+
+function publicUser(row) {
+  return {
+    email: row.email,
+    role: row.role,
+    locationId: row.location_id ?? null,
+    label: row.label ?? '',
+    createdAt: row.created_at ?? null,
+    createdBy: row.created_by ?? null,
+    mustChange: Boolean(row.must_change),
+    hasPassword: Boolean(row.password_hash),
+  };
+}
+
 const CARD_COLUMNS = 'location_id, work_date, version, updated_at, payload';
 const SCHEDULE_SELECT = `
   SELECT s.id, s.employee_id AS employeeId, e.name AS employeeName,
@@ -107,9 +178,15 @@ const SCHEDULE_SELECT = `
  * @param {string} options.managerEmail odbiorca powiadomień
  * @param {boolean} options.liveEvents czy serwer obsługuje /api/events (SSE)
  * @param {(event: string, data: object) => void} [options.broadcast]
+ * @param {(request: Request) => Promise<{email: string}|null>} options.resolveUser kto wysłał żądanie
+ * @param {string[]} [options.ownerEmails] konta serwisu, które zawsze mają pełny dostęp
  */
-export function createApi({ db, mailSender = null, managerEmail, liveEvents = false, broadcast = () => {} }) {
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(managerEmail || '')) throw new Error('MANAGER_EMAIL musi być prawidłowym adresem e-mail.');
+export function createApi({
+  db, mailSender = null, managerEmail, liveEvents = false, broadcast = () => {}, resolveUser, ownerEmails = [],
+}) {
+  if (!EMAIL_PATTERN.test(managerEmail || '')) throw new Error('MANAGER_EMAIL musi być prawidłowym adresem e-mail.');
+  if (typeof resolveUser !== 'function') throw new Error('Brak sposobu ustalenia zalogowanego użytkownika.');
+  const owners = new Set(ownerEmails.map((email) => email.trim().toLowerCase()).filter(Boolean));
   let seeded = null;
   const ensureSeeded = () => {
     seeded ??= seedDemoDirectory(db).catch((error) => {
@@ -165,17 +242,86 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
       FROM payroll_approvals WHERE week_start = ? ORDER BY id DESC LIMIT 1`, weekStart);
   }
 
-  async function route(request, url) {
+  async function currentUser(email) {
+    if (owners.has(email)) return { email, role: 'serwis', locationId: null, label: 'Właściciel', owner: true };
+    const row = await db.get('SELECT email, role, location_id, label, must_change, password_hash FROM users WHERE email = ?', email);
+    return row ? { ...publicUser(row), owner: false } : null;
+  }
+
+  async function sessionLogin(request) {
+    const token = readCookie(request, SESSION_COOKIE);
+    if (!token) return null;
+    const row = await db.get('SELECT login, expires_at FROM sessions WHERE token_hash = ?', await sha256(token));
+    if (!row || row.expires_at < new Date().toISOString()) return null;
+    return row.login;
+  }
+
+  async function login(request) {
+    const body = await readJsonObject(request);
+    const loginName = typeof body.login === 'string' ? body.login.trim().toLowerCase() : '';
+    const password = typeof body.password === 'string' ? body.password : '';
+    const now = new Date();
+    const row = loginName ? await db.get(
+      'SELECT email, password_hash, failed_logins, locked_until FROM users WHERE email = ?', loginName) : null;
+    if (row?.locked_until && row.locked_until > now.toISOString()) {
+      throw new HttpError(429, 'Za dużo nieudanych prób. Spróbuj ponownie za kilkanaście minut.');
+    }
+    const ok = row?.password_hash ? await verifyPassword(password, row.password_hash) : false;
+    if (!ok) {
+      if (row) {
+        const failed = Number(row.failed_logins) + 1;
+        await db.run('UPDATE users SET failed_logins = ?, locked_until = ? WHERE email = ?',
+          failed >= MAX_FAILED_LOGINS ? 0 : failed,
+          failed >= MAX_FAILED_LOGINS ? new Date(now.getTime() + LOCK_MS).toISOString() : null,
+          loginName);
+      }
+      throw new HttpError(401, 'Nieprawidłowy login lub hasło.');
+    }
+    const remember = body.remember === true;
+    const lifetime = remember ? SESSION_LONG_MS : SESSION_SHORT_MS;
+    const token = randomToken();
+    await db.batch([
+      ['UPDATE users SET failed_logins = 0, locked_until = NULL WHERE email = ?', [loginName]],
+      ['DELETE FROM sessions WHERE expires_at < ?', [now.toISOString()]],
+      ['INSERT INTO sessions (token_hash, login, created_at, expires_at) VALUES (?, ?, ?, ?)',
+        [await sha256(token), loginName, now.toISOString(), new Date(now.getTime() + lifetime).toISOString()]],
+    ]);
+    return withCookie(json(200, { ok: true }), sessionCookie(request, token, remember ? lifetime : null));
+  }
+
+  async function logout(request) {
+    const token = readCookie(request, SESSION_COOKIE);
+    if (token) await db.run('DELETE FROM sessions WHERE token_hash = ?', await sha256(token));
+    return withCookie(json(200, { ok: true }), sessionCookie(request, '', 0));
+  }
+
+  async function changePassword(request, user) {
+    if (user.owner) throw new HttpError(409, 'Konto właściciela loguje się przez Cloudflare Access.');
+    const body = await readJsonObject(request);
+    const row = await db.get('SELECT password_hash FROM users WHERE email = ?', user.email);
+    if (!row?.password_hash || !await verifyPassword(String(body.current ?? ''), row.password_hash)) {
+      throw new HttpError(400, 'Obecne hasło jest nieprawidłowe.');
+    }
+    const next = validNewPassword(body.password);
+    if (next === body.current) throw new HttpError(400, 'Nowe hasło musi się różnić od obecnego.');
+    const token = readCookie(request, SESSION_COOKIE);
+    await db.batch([
+      ['UPDATE users SET password_hash = ?, must_change = 0 WHERE email = ?', [await hashPassword(next), user.email]],
+      // wylogowanie z innych urządzeń, bieżąca sesja zostaje
+      ['DELETE FROM sessions WHERE login = ? AND token_hash != ?', [user.email, token ? await sha256(token) : '']],
+    ]);
+    return json(200, { ok: true });
+  }
+
+  async function route(request, url, user) {
     const { pathname } = url;
     const method = request.method;
 
-    if (method === 'GET' && pathname === '/api/health') {
-      return json(200, { ok: true, serverTime: new Date().toISOString() });
-    }
-
     if (method === 'GET' && pathname === '/api/config') {
       return json(200, {
-        locations: LOCATIONS,
+        user,
+        roles: ROLES,
+        locations: user.role === 'punkt' ? LOCATIONS.filter((location) => location.id === user.locationId) : LOCATIONS,
         vehicles: await db.all('SELECT id, registration, fuel FROM vehicles ORDER BY id'),
         employees: await db.all('SELECT id, name, role, phone FROM employees ORDER BY role, name'),
         managerEmail,
@@ -188,6 +334,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
 
     const employeePath = pathname.match(/^\/api\/employees\/([^/]+)$/);
     if (employeePath && method === 'PUT') {
+      requireOffice(user);
       const employeeId = decodeURIComponent(employeePath[1]);
       const body = await readJsonObject(request);
       if (body.phone !== undefined && typeof body.phone !== 'string') throw new HttpError(400, 'Numer telefonu musi być tekstem.');
@@ -205,7 +352,11 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
     if (pathname === '/api/schedules' && method === 'GET') {
       const fromDate = url.searchParams.get('from') || '';
       const toDate = url.searchParams.get('to') || fromDate;
-      const locationId = url.searchParams.get('locationId');
+      let locationId = url.searchParams.get('locationId');
+      if (user.role === 'punkt') {
+        if (locationId) requireLocation(user, locationId);
+        locationId = user.locationId;
+      }
       if (!validDate(fromDate) || !validDate(toDate) || toDate < fromDate) {
         throw new HttpError(400, 'Podaj prawidłowy zakres dat grafiku.');
       }
@@ -223,6 +374,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
     }
 
     if (pathname === '/api/schedules' && method === 'POST') {
+      requireOffice(user);
       const body = await readJsonObject(request);
       const employeeId = typeof body.employeeId === 'string' ? body.employeeId : '';
       const locationId = typeof body.locationId === 'string' ? body.locationId : '';
@@ -301,6 +453,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
     }
 
     if (pathname === '/api/notifications' && method === 'GET') {
+      requireOffice(user);
       return json(200, await db.all(`
         SELECT id, schedule_id AS scheduleId, recipient, subject, status,
                attempts, last_error AS lastError, created_at AS createdAt, sent_at AS sentAt
@@ -309,6 +462,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
 
     const retryPath = pathname.match(/^\/api\/notifications\/([^/]+)\/retry$/);
     if (retryPath && method === 'POST') {
+      requireOffice(user);
       if (!mailSender) throw new HttpError(503, 'Wysyłka e-mail nie jest skonfigurowana na serwerze.');
       const notification = await deliverNotification(decodeURIComponent(retryPath[1]));
       if (!notification) throw new HttpError(404, 'Nie znaleziono powiadomienia.');
@@ -317,6 +471,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
     }
 
     if (pathname === '/api/payroll-approvals' && method === 'GET') {
+      requireOffice(user);
       const weekStart = url.searchParams.get('from') || '';
       if (!validWeekStart(weekStart)) throw new HttpError(400, 'Początek tygodnia musi być poniedziałkiem.');
       const latest = await latestApproval(weekStart);
@@ -337,6 +492,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
     }
 
     if (pathname === '/api/payroll-approvals' && method === 'POST') {
+      requireOffice(user);
       const body = await readJsonObject(request);
       const weekStart = body.weekStart;
       const managerName = typeof body.managerName === 'string' ? body.managerName.trim() : '';
@@ -372,6 +528,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
     }
 
     if (pathname === '/api/payouts' && method === 'GET') {
+      requireOffice(user);
       const weekStart = url.searchParams.get('from') || '';
       if (!validWeekStart(weekStart)) throw new HttpError(400, 'Początek tygodnia musi być poniedziałkiem.');
       return json(200, await db.all(`
@@ -381,6 +538,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
     }
 
     if (pathname === '/api/payouts' && method === 'POST') {
+      requireOffice(user);
       const body = await readJsonObject(request);
       const weekStart = body.weekStart;
       const managerName = typeof body.managerName === 'string' ? body.managerName.trim() : '';
@@ -431,11 +589,14 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
       const rows = fromDate && toDate
         ? await db.all(`SELECT ${CARD_COLUMNS} FROM cards WHERE work_date >= ? AND work_date <= ? ORDER BY work_date, location_id`, fromDate, toDate)
         : await db.all(`SELECT ${CARD_COLUMNS} FROM cards ORDER BY work_date DESC, location_id`);
-      return json(200, rows.map(parseCardRow));
+      return json(200, rows
+        .filter((row) => user.role !== 'punkt' || row.location_id === user.locationId)
+        .map(parseCardRow));
     }
 
     const cardPath = pathname.match(/^\/api\/cards\/([^/]+)\/(\d{4}-\d{2}-\d{2})$/);
     if (cardPath && method === 'GET') {
+      requireLocation(user, decodeURIComponent(cardPath[1]));
       const row = await db.get(`SELECT ${CARD_COLUMNS} FROM cards WHERE location_id = ? AND work_date = ?`,
         decodeURIComponent(cardPath[1]), cardPath[2]);
       if (!row) return json(404, { error: 'Nie znaleziono Karty Dnia.' });
@@ -444,6 +605,7 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
 
     if (cardPath && method === 'PUT') {
       const locationId = decodeURIComponent(cardPath[1]);
+      requireLocation(user, locationId);
       const workDate = cardPath[2];
       const body = await readJsonObject(request);
       if (!Number.isInteger(body.expectedVersion) || body.expectedVersion < 0) {
@@ -483,6 +645,60 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
       return json(200, saved);
     }
 
+    if (pathname === '/api/users' && method === 'GET') {
+      requireService(user);
+      const rows = await db.all('SELECT email, role, location_id, label, created_at, created_by, must_change, password_hash FROM users ORDER BY role, location_id, email');
+      return json(200, {
+        owners: [...owners],
+        users: rows.map(publicUser),
+      });
+    }
+
+    const userPath = pathname.match(/^\/api\/users\/([^/]+)$/);
+    if (userPath && method === 'PUT') {
+      requireService(user);
+      const email = decodeURIComponent(userPath[1]).trim().toLowerCase();
+      const body = await readJsonObject(request);
+      if (!LOGIN_PATTERN.test(email)) {
+        throw new HttpError(400, 'Login: 3–64 znaki, małe litery, cyfry oraz . _ - @ + (np. piatkowo albo adres e-mail).');
+      }
+      if (owners.has(email)) throw new HttpError(409, 'To konto właściciela — ma stały dostęp serwisu.');
+      if (!Object.hasOwn(ROLES, body.role)) throw new HttpError(400, 'Wybierz rolę: punkt, menadżer, szef albo serwis.');
+      const locationId = body.role === 'punkt' ? body.locationId : null;
+      if (body.role === 'punkt' && !LOCATIONS.some((location) => location.id === locationId)) {
+        throw new HttpError(400, 'Konto punktu musi mieć wybrany punkt.');
+      }
+      const label = typeof body.label === 'string' ? body.label.trim().slice(0, 120) : '';
+      const statements = [[`
+        INSERT INTO users (email, role, location_id, label, created_at, created_by)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(email) DO UPDATE SET role = excluded.role, location_id = excluded.location_id, label = excluded.label`,
+      [email, body.role, locationId, label, new Date().toISOString(), user.email]]];
+      if (body.password !== undefined && body.password !== '') {
+        // Hasło ustawione przez szefa/serwis jest tymczasowe: przy logowaniu trzeba je zmienić.
+        const passwordHash = await hashPassword(validNewPassword(body.password));
+        statements.push(
+          ['UPDATE users SET password_hash = ?, must_change = 1, failed_logins = 0, locked_until = NULL WHERE email = ?', [passwordHash, email]],
+          ['DELETE FROM sessions WHERE login = ?', [email]],
+        );
+      }
+      await db.batch(statements);
+      const row = await db.get('SELECT email, role, location_id, label, created_at, created_by, must_change, password_hash FROM users WHERE email = ?', email);
+      return json(200, { user: publicUser(row) });
+    }
+
+    if (userPath && method === 'DELETE') {
+      requireService(user);
+      const email = decodeURIComponent(userPath[1]).trim().toLowerCase();
+      if (email === user.email) throw new HttpError(409, 'Nie można usunąć własnego konta.');
+      const [result] = await db.batch([
+        ['DELETE FROM users WHERE email = ?', [email]],
+        ['DELETE FROM sessions WHERE login = ?', [email]],
+      ]);
+      if (!result.changes) throw new HttpError(404, 'Nie znaleziono konta.');
+      return json(200, { deleted: email });
+    }
+
     throw new HttpError(404, 'Nieznany endpoint API.');
   }
 
@@ -492,8 +708,31 @@ export function createApi({ db, mailSender = null, managerEmail, liveEvents = fa
     /** Obsługuje żądanie /api/*. */
     async handle(request) {
       try {
+        const url = new URL(request.url);
+        if (request.method === 'GET' && url.pathname === '/api/health') {
+          return json(200, { ok: true, serverTime: new Date().toISOString() });
+        }
+        if (request.method === 'POST' && url.pathname === '/api/login') return await login(request);
+        if (request.method === 'POST' && url.pathname === '/api/logout') return await logout(request);
+        const session = await sessionLogin(request);
+        const identity = session ? { email: session } : await resolveUser(request);
+        if (!identity?.email) return json(401, { error: 'Zaloguj się.', code: 'login' });
+        const email = identity.email.trim().toLowerCase();
+        const user = await currentUser(email);
+        if (!user) {
+          return json(403, {
+            error: `Konto ${email} nie ma jeszcze przypisanej roli. Poproś serwis o dodanie go w panelu „Konta”.`,
+            email,
+            code: 'no-role',
+          });
+        }
+        user.viaSession = Boolean(session);
+        if (request.method === 'POST' && url.pathname === '/api/password') return await changePassword(request, user);
+        if (user.mustChange && user.viaSession && url.pathname !== '/api/config') {
+          return json(403, { error: 'Najpierw zmień hasło tymczasowe.', code: 'must-change' });
+        }
         await ensureSeeded();
-        return await route(request, new URL(request.url));
+        return await route(request, url, user);
       } catch (error) {
         const status = error instanceof HttpError ? error.status : 500;
         if (status === 500) console.error(error);
