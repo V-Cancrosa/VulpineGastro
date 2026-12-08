@@ -9,6 +9,7 @@ import {
 } from './format.js';
 import { renderSheetSections, setUpSheetSections } from './sheet-ui.js';
 import { currentWorkDate, renderSheetGrid, setUpSheetGrid } from './sheet-grid.js';
+import { refreshIssueDock, renderDayCard, setUpDayCard } from './day-card.js';
 import { payrollByPoint, printPayroll } from './print-payroll.js';
 import { applyUserRole, setUpAccounts, setUpSessionControls, showLogin, showPasswordChange } from './accounts-ui.js';
 import { doughSummary, driverBalance, mileage, orderList, virtualCash } from './sheet-model.js';
@@ -833,6 +834,7 @@ function renderAll() {
   renderWorkers();
   renderSheetSections(currentCard);
   renderSheetGrid(currentCard);
+  renderDayCard(currentCard);
   renderRecords('fuelList', currentCard.fuel,
     (item) => `${currentCard.workers.find((worker) => worker.id === item.workerId)?.name ?? 'Kierowca'} · ${fuelAmounts(item)} · razem ${money(item.amount)}`,
     (item) => `${fuelLiters(item) ? `${fuelLiters(item)} · ` : ''}Faktura: ${item.invoiceNumber || 'brak numeru'}`,
@@ -1051,6 +1053,16 @@ function setUpForms() {
   });
 
   setUpSheetGrid({
+    card: () => currentCard,
+    save: () => saveCurrentCard(),
+    alert: (title, message) => showSyncAlert(title, message, true),
+    employees: () => serverConfig.employees,
+    vehicles: () => serverConfig.vehicles,
+    locationName,
+    scheduleFor: (employeeId) => getPointSchedule(employeeId),
+  });
+
+  setUpDayCard({
     card: () => currentCard,
     save: () => saveCurrentCard(),
     alert: (title, message) => showSyncAlert(title, message, true),
@@ -1702,6 +1714,7 @@ function setView(view) {
   for (const tab of document.querySelectorAll('.tab')) tab.classList.toggle('active', tab.dataset.tab === view);
   document.querySelector('#pointView').classList.toggle('hidden', view !== 'point');
   document.querySelector('#managerView').classList.toggle('hidden', view !== 'manager');
+  refreshIssueDock(currentCard);
   if (view === 'manager') {
     void refreshManager();
     void accounts.refresh();

@@ -212,14 +212,16 @@ export function cashSalesTotal(card) {
 // stan start + sprzedaż gotówkowa + gotówka od szefów
 // − zaliczki − tankowania − wypłaty z kasetki − kwota zabrana − zakupy z kasy punktu / gotówki od klientów.
 export function virtualCash(card) {
-  if (isBlank(card.previousCash)) return null;
+  // Start dnia = kasetka przeliczona przez kucharza na otwarcie, a gdy jej nie ma — stan z wczoraj.
+  const start = isBlank(card.openingCash) ? card.previousCash : card.openingCash;
+  if (isBlank(start)) return null;
   const owner = (card.ownerCash ?? []).reduce((sum, item) => sum + num(item.amount), 0);
   const advances = (card.workers ?? []).reduce((sum, worker) => sum + num(worker.advance), 0);
   const fuel = (card.fuel ?? []).reduce((sum, item) => sum + num(item.amount), 0);
   const purchases = (card.purchases ?? [])
     .filter((item) => item.paidFrom === 'point_cash' || item.paidFrom === 'customer_cash')
     .reduce((sum, item) => sum + num(item.amount), 0);
-  return round2(num(card.previousCash) + cashSalesTotal(card) + owner
+  return round2(num(start) + cashSalesTotal(card) + owner
     - advances - fuel - num(card.cashPayouts) - num(card.cashTaken) - purchases);
 }
 
@@ -242,7 +244,7 @@ export function orderList(card, { vendor = null, overrides = {} } = {}) {
 // Walidacja pól dodanych z arkusza. Wszystkie są opcjonalne, aby starsze karty pozostały poprawne.
 export function validateSheetFields(card) {
   const nonNegative = (value) => isBlank(value) || (Number.isFinite(Number(value)) && Number(value) >= 0);
-  for (const key of ['cheeseStart', 'cheeseEnd', 'cashPayouts', 'cashTaken']) {
+  for (const key of ['cheeseStart', 'cheeseEnd', 'cashPayouts', 'cashTaken', 'openingCash']) {
     if (!nonNegative(card[key])) return 'Stany sera i kwoty kasetki muszą być nieujemne.';
   }
   if (card.doughStock !== undefined) {

@@ -102,9 +102,13 @@
           <button type="button" class="sheet-mode-button" data-sheet-mode="orders">Spis i zamówienia</button>
           <button type="button" class="sheet-mode-button" data-sheet-mode="forms">Formularze</button>
           <button type="button" class="sheet-mode-button" data-sheet-mode="payouts">Wypłaty</button>
-          <span class="sheet-mode-hint">Komórki zapisują się same po wyjściu z pola. Enter = komórka niżej, Esc = cofnij.</span>
+          <label class="sheet-mode-toggle"><input id="legacyViewToggle" type="checkbox"> Widok arkusza (stary)</label>
+          <span class="sheet-mode-hint">Pola zapisują się same po wyjściu z nich. Esc = cofnij.</span>
         </nav>
-        <div id="sheetGrid" class="sheet-grid" data-sheet-pane="sheet"></div>
+        <div data-sheet-pane="sheet">
+          <div id="dayCard" class="day-card"></div>
+          <div id="sheetGrid" class="sheet-grid hidden"></div>
+        </div>
         <div class="form-grid hidden" data-sheet-pane="forms">
           <article class="panel">
             <div class="section-title">
